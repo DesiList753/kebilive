@@ -3,9 +3,9 @@
 //! Expone lo mismo que el compositor de Metal (`engine/compositor.rs`) para que
 //! el bucle de render (`engine/core.rs`) sea el mismo en los dos sistemas.
 //!
-//! Hecho: capturas (pantallas y ventanas), imágenes, colores, textos y cuentas
-//! atrás, chat y alertas de Twitch, con recorte, opacidad, máscaras, bordes,
-//! sombras y transiciones. Pendiente: quitar el fondo.
+//! Hecho: capturas (pantallas y ventanas), cámaras sin fondo, imágenes, colores,
+//! textos y cuentas atrás, chat y alertas de Twitch, con recorte, opacidad,
+//! máscaras, bordes, sombras y transiciones.
 
 mod cards;
 mod chat_feed;
