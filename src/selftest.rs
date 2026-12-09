@@ -373,7 +373,25 @@ fn save_png(frame: Option<crate::engine::sys::PixelBuffer>, path: &str) {
         }
     });
     #[cfg(windows)]
-    eprintln!("no se pudo guardar {path}: sin implementar en Windows ({}×{})", frame.width(), frame.height());
+    {
+        let (width, height) = (frame.width() as u32, frame.height() as u32);
+        // El lienzo ya compuesto es opaco: de BGRA a RGBA basta con cambiar el orden.
+        let saved = frame
+            .to_memory()
+            .filter(|frame| frame.format() == platform::frame::PixelFormat::Bgra)
+            .and_then(crate::engine::sys::PixelBuffer::into_bytes)
+            .map(|mut pixels| {
+                pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+                pixels
+            })
+            .and_then(|pixels| image::RgbaImage::from_raw(width, height, pixels))
+            .ok_or_else(|| "el frame no es BGRA".to_string())
+            .and_then(|image| image.save(path).map_err(|e| e.to_string()));
+        match saved {
+            Ok(()) => println!("PNG {path}"),
+            Err(e) => eprintln!("no se pudo guardar {path}: {e}"),
+        }
+    }
 }
 
 fn value_of_arg(args: &[String], flag: &str) -> Option<String> {
