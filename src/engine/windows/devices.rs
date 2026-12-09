@@ -1,13 +1,12 @@
 //! Captura en Windows: pantallas y ventanas (Windows.Graphics.Capture),
 //! cámaras (Media Foundation) y micrófonos y audio del sistema (WASAPI).
 //!
-//! Hecho: pantallas, ventanas, micrófonos y audio del sistema. Pendiente: cámaras.
-
 use crate::config::VideoSettings;
 use crate::engine::audio::{AudioInput, SAMPLE_RATE};
 use crate::engine::capture::{DisplayRef, FrameSlot};
 use parking_lot::Mutex;
 use platform::audio::{AudioCapture, Block, Source as AudioSource};
+use platform::camera::CameraCapture;
 use platform::capture::{CaptureSession, Target};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -84,7 +83,7 @@ pub fn main_display_id() -> u32 {
 }
 
 pub fn list_cameras() -> Vec<DeviceInfo> {
-    Vec::new()
+    platform::camera::cameras().into_iter().map(|c| DeviceInfo { id: c.id, name: c.name }).collect()
 }
 
 pub fn list_microphones() -> Vec<DeviceInfo> {
@@ -275,6 +274,8 @@ const REOPEN_AFTER: Duration = Duration::from_secs(3);
 
 pub struct AvCapture {
     video: bool,
+    /// Hilo que mantiene abierta la cámara y la reabre si se desconecta.
+    camera: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
     /// Micrófono pedido (`None`: el predeterminado del sistema).
     wanted: Option<String>,
     audio: Option<AudioCapture>,
@@ -282,9 +283,35 @@ pub struct AvCapture {
 }
 
 impl AvCapture {
-    pub fn camera(device_id: &str, _slot: Arc<FrameSlot>, _canvas: (u32, u32), _active: Arc<AtomicBool>) -> Self {
-        log::warn!("Cámara sin implementar en Windows: {device_id}");
-        Self { video: true, wanted: None, audio: None, opened: Instant::now() }
+    /// `canvas`: alto y fps del lienzo; se pide a la cámara el modo más cercano.
+    pub fn camera(device_id: &str, slot: Arc<FrameSlot>, canvas: (u32, u32), active: Arc<AtomicBool>) -> Self {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (stop, id) = (cancelled.clone(), device_id.to_string());
+        let spawned = std::thread::Builder::new().name("midulive-camera-watch".into()).spawn(move || {
+            let mut warned = false;
+            while !stop.load(Ordering::Relaxed) {
+                let capture = open_camera(&id, &slot, canvas, &active);
+                if capture.is_none() && !std::mem::replace(&mut warned, true) {
+                    log::warn!("Cámara no disponible todavía, se reintenta: {id}");
+                }
+                warned &= capture.is_none();
+                // Mientras entregue, sólo se vigila; si se desconecta, se reabre.
+                let opened = Instant::now();
+                while !stop.load(Ordering::Relaxed) {
+                    match &capture {
+                        Some(capture) if !capture.is_closed() => {}
+                        _ if opened.elapsed() >= RETRY_EVERY => break,
+                        _ => {}
+                    }
+                    std::thread::park_timeout(Duration::from_millis(200));
+                }
+            }
+        });
+        if let Err(e) = &spawned {
+            log::warn!("No se pudo arrancar el hilo de la cámara: {e}");
+        }
+        let camera = spawned.ok().map(|thread| (cancelled, thread));
+        Self { video: true, camera, wanted: None, audio: None, opened: Instant::now() }
     }
 
     pub fn microphone(device_id: Option<&str>, input: Arc<AudioInput>) -> Self {
@@ -299,7 +326,7 @@ impl AvCapture {
             Some(capture) => log::info!("Micrófono: {}", capture.endpoint().name),
             None => log::warn!("No se pudo abrir ningún micrófono"),
         }
-        Self { video: false, wanted, audio, opened: Instant::now() }
+        Self { video: false, camera: None, wanted, audio, opened: Instant::now() }
     }
 
     /// ¿Conviene cerrar esta captura y abrir otra? Sí cuando el micrófono
@@ -321,5 +348,36 @@ impl AvCapture {
 
     pub fn is_camera(&self) -> bool {
         self.video
+    }
+}
+
+/// Abre la cámara `id` (vacío: la primera) si está conectada.
+fn open_camera(id: &str, slot: &Arc<FrameSlot>, canvas: (u32, u32), active: &Arc<AtomicBool>) -> Option<CameraCapture> {
+    let cameras = platform::camera::cameras();
+    let camera = if id.is_empty() { cameras.first() } else { cameras.iter().find(|c| c.id == id) }?;
+    let device = platform::d3d::Device::shared()?;
+    let (active, slot) = (active.clone(), slot.clone());
+    let capture = CameraCapture::start(
+        &device,
+        &camera.id,
+        canvas.0,
+        canvas.1,
+        move || active.load(Ordering::Relaxed),
+        move |frame| slot.publish(frame.into()),
+    )?;
+    log::info!("Cámara: {}", camera.name);
+    Some(capture)
+}
+
+impl Drop for AvCapture {
+    fn drop(&mut self) {
+        if let Some((cancelled, thread)) = self.camera.take() {
+            cancelled.store(true, Ordering::Relaxed);
+            thread.thread().unpark();
+            // Soltar la cámara espera a su último frame: no se hace esperar a quien la suelta.
+            platform::process::spawn_detached("midulive-camera-stop", move || {
+                let _ = thread.join();
+            });
+        }
     }
 }
