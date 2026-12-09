@@ -48,6 +48,15 @@ impl Asset {
         self.audio
     }
 
+    /// Ancho y alto de la imagen tal y como se reproduce. `None` si no trae
+    /// vídeo o no se puede descodificar.
+    pub fn video_size(&self) -> Option<(u32, u32)> {
+        // SAFETY: como en `reader`.
+        let reader = unsafe { Reader::open(&self.path, Duration::ZERO, true, false, 48_000, 2) }.ok()?;
+        let (width, height, _) = reader.format.get();
+        (width > 0 && height > 0).then_some((width, height))
+    }
+
     /// Lector desde `start`, con imagen sólo si `with_video`. El sonido sale
     /// en PCM float intercalado a `sample_rate` Hz y `channels` canales.
     pub fn reader(&self, start: Duration, with_video: bool, sample_rate: u32, channels: u32) -> Result<Reader, String> {
@@ -261,6 +270,7 @@ mod tests {
         let reader = asset.reader(Duration::ZERO, true, 48_000, 2).unwrap();
         let first = reader.next_video().expect("primer fotograma");
         println!("fotograma {}×{} en {:?}", first.texture.width(), first.texture.height(), first.pts);
+        assert_eq!(asset.video_size(), Some((first.texture.width(), first.texture.height())));
         let pixels = first.texture.read_bgra().unwrap();
         assert!(pixels.chunks_exact(4).all(|p| p[3] == 255), "alfa opaco");
         assert!(pixels.chunks_exact(4).any(|p| p[0] > 16 || p[1] > 16 || p[2] > 16), "no es negro entero");

@@ -138,22 +138,23 @@ fn system() -> System {
 fn system() -> System {
     use platform::process;
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    // La GPU que compone y codifica.
+    let gpu = platform::d3d::Device::shared();
     let (memory_total, memory_free) = process::system_memory().unwrap_or((0, 0));
     let os_version = process::os_version().unwrap_or_default();
     // Windows 11 empieza en la compilación 22000.
     let build = os_version.rsplit('.').next().and_then(|b| b.parse::<u32>().ok()).unwrap_or(0);
     System {
         cpu: process::cpu_brand().unwrap_or_else(|| "unknown".into()),
-        // Pendiente: núcleos físicos y la GPU del compositor (DXGI).
-        physical_cores: cores,
+        physical_cores: process::physical_cores().unwrap_or(cores),
         logical_cores: cores,
         memory_total,
         memory_free,
         os_name: "Windows",
         os_version,
         os_release: if build >= 22000 { "11" } else { "10" },
-        gpu_model: String::new(),
-        gpu_vendor_id: 0,
+        gpu_model: gpu.as_ref().map(|gpu| gpu.name().to_string()).unwrap_or_default(),
+        gpu_vendor_id: gpu.as_ref().map_or(0, |gpu| gpu.vendor_id()),
     }
 }
 

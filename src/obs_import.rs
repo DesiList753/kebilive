@@ -72,9 +72,8 @@ impl Machine for System {
         if !Path::new(path).is_file() {
             return None;
         }
-        // Pendiente en Windows (Media Foundation): la fuente toma el tamaño al reproducirse.
         #[cfg(windows)]
-        return None;
+        return platform::media::Asset::open(path).video_size().map(|(w, h)| (w as f32, h as f32));
         #[cfg(target_os = "macos")]
         crate::engine::sys::autoreleasepool(|| {
             let (size, turn) = platform::av::Asset::open(path).video_geometry()?;

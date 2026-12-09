@@ -8,7 +8,9 @@ use windows::Win32::System::Power::{
 };
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
-use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{
+    GetLogicalProcessorInformationEx, GlobalMemoryStatusEx, MEMORYSTATUSEX, RelationProcessorCore,
+};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, GetProcessTimes, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
     THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_HIGHEST,
@@ -106,6 +108,31 @@ pub fn cpu_brand() -> Option<String> {
     registry_string(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")
 }
 
+/// Núcleos físicos del procesador (sin contar los hilos de cada uno).
+pub fn physical_cores() -> Option<u64> {
+    let mut bytes = 0u32;
+    // SAFETY: la primera llamada sólo pregunta el tamaño; la segunda escribe
+    // como mucho los `bytes` bytes que tiene `records`.
+    let records = unsafe {
+        let _ = GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut bytes);
+        let mut records = vec![0u8; bytes as usize];
+        GetLogicalProcessorInformationEx(RelationProcessorCore, Some(records.as_mut_ptr().cast()), &mut bytes).ok()?;
+        records.truncate(bytes as usize);
+        records
+    };
+    // Un registro por núcleo; cada uno lleva su tamaño en su segundo campo.
+    let (mut cores, mut at) = (0u64, 0usize);
+    while let Some(size) = records.get(at + 4..at + 8) {
+        let size = u32::from_ne_bytes(size.try_into().ok()?) as usize;
+        if size == 0 {
+            break;
+        }
+        cores += 1;
+        at += size;
+    }
+    (cores > 0).then_some(cores)
+}
+
 /// Valor de texto de una clave de `HKEY_LOCAL_MACHINE`.
 fn registry_string(key: &str, value: &str) -> Option<String> {
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
@@ -198,6 +225,8 @@ mod tests {
         assert!(system_memory().is_some_and(|(total, free)| total > free && free > 0));
         assert!(os_version().is_some_and(|v| v.starts_with("10.")));
         assert!(cpu_brand().is_some());
+        let logical = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+        assert!(physical_cores().is_some_and(|cores| (1..=logical).contains(&cores)));
         assert!(user_locale().is_some());
     }
 
