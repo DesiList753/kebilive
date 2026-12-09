@@ -123,8 +123,8 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
                         window.push_notification(
                             Notification::warning(if cfg!(windows) {
                                 tr(
-                                    "Midulive sólo reproduce MP4, MOV y M4V. Convierte el archivo a uno de esos formatos.",
-                                    "Midulive only plays MP4, MOV and M4V. Convert the file to one of those formats.",
+                                    "Midulive reproduce MP4, MOV, M4V, MKV, WebM, AVI y WMV. Convierte el archivo a uno de esos formatos.",
+                                    "Midulive plays MP4, MOV, M4V, MKV, WebM, AVI and WMV. Convert the file to one of those formats.",
                                 )
                             } else {
                                 tr(
@@ -178,10 +178,12 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
     }
 }
 
-/// Contenedores que AVFoundation sabe abrir.
+/// Contenedores que sabe abrir el sistema: AVFoundation en macOS y Media Foundation en Windows, que además de
+/// los de la familia MP4 lee Matroska, WebM, AVI y ASF.
 fn is_supported_video(path: &std::path::Path) -> bool {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2")
+        || (cfg!(windows) && matches!(ext.as_str(), "mkv" | "webm" | "avi" | "wmv" | "asf"))
 }
 
 /// Una pantalla tal y como se ofrece para elegirla.

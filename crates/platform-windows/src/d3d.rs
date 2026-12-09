@@ -217,6 +217,24 @@ impl Texture {
         // Direct3D ignora la copia.
         unsafe { self.device.context.CopyResource(&self.texture, source) };
     }
+
+    /// Copia en esta textura la capa `subresource` de `source`, que puede ser
+    /// más grande (los descodificadores redondean el tamaño). `false` si no es
+    /// BGRA o no la cubre.
+    pub(crate) fn copy_region_from(&self, source: &ID3D11Texture2D, subresource: u32) -> bool {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: `desc` es un local válido; la copia no sale de las dos
+        // texturas porque el recorte cabe en ambas (comprobado antes).
+        unsafe {
+            source.GetDesc(&mut desc);
+            if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.Width < self.width || desc.Height < self.height {
+                return false;
+            }
+            let region = D3D11_BOX { left: 0, top: 0, front: 0, right: self.width, bottom: self.height, back: 1 };
+            self.device.context.CopySubresourceRegion(&self.texture, 0, 0, 0, 0, source, subresource, Some(&region));
+        }
+        true
+    }
 }
 
 fn bgra_desc(width: u32, height: u32, usage: D3D11_USAGE, bind: u32, cpu: u32) -> D3D11_TEXTURE2D_DESC {
