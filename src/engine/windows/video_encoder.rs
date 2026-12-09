@@ -76,6 +76,7 @@ impl VideoEncoder {
             quality: cfg.quality.map(|q| (q.clamp(0.0, 1.0) * 100.0).round() as u32),
             gop_frames: fps * cfg.keyframe_sec.clamp(1, 10),
             hardware: cfg.kind != EncoderKind::H264Software,
+            vendor: None,
         };
         let output = Arc::new(Output {
             sink,

@@ -13,7 +13,10 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
@@ -51,6 +54,8 @@ pub struct EncoderConfig {
     /// Frames entre keyframes. Los pide quien codifica (ver `VideoEncoder::encode`):
     /// el codificador sólo pone los suyos mucho más espaciados, como red de seguridad.
     pub gop_frames: u32,
+    /// Fabricante (id PCI) de la GPU cuyo codificador se prefiere; `None`, la que compone.
+    pub vendor: Option<u32>,
     /// Probar primero los codificadores de la GPU.
     pub hardware: bool,
 }
@@ -362,6 +367,8 @@ struct Session {
     hardware: bool,
     applied_bitrate: u32,
     parameter_sets: Vec<u8>,
+    /// Dispositivo Direct3D propio del codificador, si lo exige (ver `gpu_for`).
+    _gpu: Option<(IMFDXGIDeviceManager, ID3D11Device)>,
     /// Ya ha entrado algún frame.
     started: bool,
 }
@@ -414,6 +421,66 @@ unsafe fn friendly_name(activate: &IMFActivate) -> String {
     }
 }
 
+/// Fabricante (id PCI) de la GPU de un codificador por hardware.
+unsafe fn vendor_of(activate: &IMFActivate) -> Option<u32> {
+    let mut text = PWSTR::null();
+    let mut len = 0u32;
+    // SAFETY: la cadena la reserva Media Foundation; se copia y se libera aquí.
+    let id = unsafe {
+        activate.GetAllocatedString(&MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, &mut text, &mut len).ok()?;
+        if text.is_null() {
+            return None;
+        }
+        let id = String::from_utf16_lossy(std::slice::from_raw_parts(text.0, len as usize));
+        CoTaskMemFree(Some(text.0.cast()));
+        id
+    };
+    // Tiene la forma «VEN_10DE».
+    u32::from_str_radix(id.trim().trim_start_matches("VEN_"), 16).ok()
+}
+
+/// Un dispositivo Direct3D 11 en la GPU de `vendor` (o en la primera), con su
+/// gestor para dárselo a un codificador.
+unsafe fn gpu_for(vendor: Option<u32>) -> windows::core::Result<(IMFDXGIDeviceManager, ID3D11Device)> {
+    // SAFETY: objetos COM de este hilo; los punteros de salida apuntan a locales.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+        let mut index = 0;
+        let adapter = loop {
+            // Al acabarse los adaptadores, `EnumAdapters1` devuelve el error.
+            let adapter = factory.EnumAdapters1(index)?;
+            let desc = adapter.GetDesc1()?;
+            let software = desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
+            if !software && vendor.is_none_or(|v| v == desc.VendorId) {
+                break adapter;
+            }
+            index += 1;
+        };
+        let mut device = None;
+        D3D11CreateDevice(
+            &adapter,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            Some(&[D3D_FEATURE_LEVEL_11_0]),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )?;
+        let device = device.ok_or_else(windows::core::Error::empty)?;
+        if let Ok(multithread) = device.cast::<ID3D11Multithread>() {
+            let _ = multithread.SetMultithreadProtected(true);
+        }
+        let mut token = 0u32;
+        let mut manager = None;
+        MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+        let manager = manager.ok_or_else(windows::core::Error::empty)?;
+        manager.ResetDevice(&device, token)?;
+        Ok((manager, device))
+    }
+}
+
 fn pack(high: u32, low: u32) -> u64 {
     u64::from(high) << 32 | u64::from(low)
 }
@@ -431,14 +498,33 @@ impl Session {
             }
             candidates.extend(enumerate(MFT_ENUM_FLAG_SYNCMFT.0, subtype).into_iter().map(|a| (a, false)));
         }
+        // Primero el de la GPU que compone: el frame ya está en ella.
+        // SAFETY: lee un atributo de cada candidato.
+        let vendors: Vec<Option<u32>> = candidates.iter().map(|(activate, _)| unsafe { vendor_of(activate) }).collect();
+        let mut order: Vec<usize> = (0..candidates.len()).collect();
+        let preferred = cfg.vendor.unwrap_or(device.vendor_id());
+        order.sort_by_key(|&i| !(candidates[i].1 && vendors[i] == Some(preferred)));
         let mut last = "no hay ningún codificador instalado".to_string();
-        for (activate, hardware) in candidates {
+        for index in order {
+            let (activate, hardware) = &candidates[index];
             // SAFETY: cada candidato se configura con objetos de este hilo.
-            let name = unsafe { friendly_name(&activate) };
-            match unsafe { Self::configure(device, cfg, subtype, activate, hardware, name.clone()) } {
+            let name = unsafe { friendly_name(activate) };
+            let mut result = unsafe { Self::configure(device, cfg, subtype, activate, None, *hardware, name.clone()) };
+            if result.is_err() && *hardware {
+                // Hay codificadores (AMD) que sólo arrancan con un dispositivo
+                // Direct3D de su GPU, aunque reciban los frames en memoria.
+                // SAFETY: como arriba; el intento fallido se suelta antes de repetir.
+                result = unsafe {
+                    let _ = activate.ShutdownObject();
+                    gpu_for(vendors[index]).and_then(|gpu| Self::configure(device, cfg, subtype, activate, Some(gpu), true, name.clone()))
+                };
+            }
+            match result {
                 Ok(session) => return Ok(session),
                 Err(e) => {
-                    log::warn!("El codificador «{name}» no sirve: {e}");
+                    // SAFETY: suelta el intento fallido.
+                    let _ = unsafe { activate.ShutdownObject() };
+                    log::debug!("El codificador «{name}» no sirve: {e}");
                     last = format!("{name}: {e}");
                 }
             }
@@ -450,7 +536,8 @@ impl Session {
         device: &Arc<Device>,
         cfg: &EncoderConfig,
         subtype: GUID,
-        activate: IMFActivate,
+        activate: &IMFActivate,
+        gpu: Option<(IMFDXGIDeviceManager, ID3D11Device)>,
         hardware: bool,
         name: String,
     ) -> windows::core::Result<Self> {
@@ -467,6 +554,9 @@ impl Session {
                 if cfg.low_latency {
                     let _ = attributes.SetUINT32(&MF_LOW_LATENCY, 1);
                 }
+            }
+            if let Some((manager, _)) = &gpu {
+                transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
             }
 
             // Los ajustes son «a poder ser»: cada codificador admite los suyos.
@@ -537,7 +627,8 @@ impl Session {
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             Ok(Self {
-                activate,
+                activate: activate.clone(),
+                _gpu: gpu,
                 transform,
                 codec_api,
                 events,
@@ -729,7 +820,8 @@ mod tests {
         let Some(device) = Device::shared() else { return };
         let pixels: Vec<u8> = (0..320 * 240).flat_map(|i| [(i % 251) as u8, (i / 320) as u8, 128, 255]).collect();
         let texture = Arc::new(Texture::from_bgra(&device, 320, 240, &pixels, 320 * 4).unwrap());
-        for hardware in [false, true] {
+        // Software, la GPU que compone y, si están, las de AMD e Intel.
+        for (hardware, vendor) in [(false, None), (true, None), (true, Some(0x1002)), (true, Some(0x8086))] {
             let cfg = EncoderConfig {
                 width: 320,
                 height: 240,
@@ -742,6 +834,7 @@ mod tests {
                 quality: None,
                 gop_frames: 60,
                 hardware,
+                vendor,
             };
             let packets = Arc::new(Mutex::new(Vec::<(usize, bool, bool)>::new()));
             let seen = packets.clone();
