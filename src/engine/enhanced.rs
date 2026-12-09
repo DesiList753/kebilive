@@ -89,11 +89,24 @@ pub fn request(key: &str, canvases: &[CanvasInfo]) -> Result<Plan> {
     plan(config, key, canvases)
 }
 
-fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
+/// El equipo, como lo describe la petición a Twitch.
+struct System {
+    cpu: String,
+    physical_cores: u64,
+    logical_cores: u64,
+    memory_total: u64,
+    memory_free: u64,
+    os_name: &'static str,
+    os_version: String,
+    os_release: &'static str,
+    gpu_model: String,
+    gpu_vendor_id: u32,
+}
+
+#[cfg(target_os = "macos")]
+fn system() -> System {
     let cpu = sysctl_string("machdep.cpu.brand_string").unwrap_or_else(|| "Apple Silicon".into());
-    let total = sysctl_u64("hw.memsize").unwrap_or(0);
-    let free = sysctl_u64("vm.page_free_count").unwrap_or(0).saturating_mul(sysctl_u64("hw.pagesize").unwrap_or(16384));
-    let (os_version_string, release) = objc2::rc::autoreleasepool(|_| {
+    let (os_version, os_release) = super::sys::autoreleasepool(|| {
         let info = objc2_foundation::NSProcessInfo::processInfo();
         let version = info.operatingSystemVersion();
         let release = match version.majorVersion {
@@ -104,6 +117,48 @@ fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
         };
         (info.operatingSystemVersionString().to_string(), release)
     });
+    System {
+        physical_cores: sysctl_u64("hw.physicalcpu").unwrap_or(1),
+        logical_cores: sysctl_u64("hw.logicalcpu").unwrap_or(1),
+        memory_total: sysctl_u64("hw.memsize").unwrap_or(0),
+        memory_free: sysctl_u64("vm.page_free_count")
+            .unwrap_or(0)
+            .saturating_mul(sysctl_u64("hw.pagesize").unwrap_or(16384)),
+        os_name: "macOS",
+        os_version,
+        os_release,
+        // Apple Silicon: la GPU es la del SoC (vendor_id 0x106b es Apple).
+        gpu_model: cpu.clone(),
+        gpu_vendor_id: 0x106b,
+        cpu,
+    }
+}
+
+#[cfg(windows)]
+fn system() -> System {
+    use platform::process;
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    let (memory_total, memory_free) = process::system_memory().unwrap_or((0, 0));
+    let os_version = process::os_version().unwrap_or_default();
+    // Windows 11 empieza en la compilación 22000.
+    let build = os_version.rsplit('.').next().and_then(|b| b.parse::<u32>().ok()).unwrap_or(0);
+    System {
+        cpu: process::cpu_brand().unwrap_or_else(|| "unknown".into()),
+        // Pendiente: núcleos físicos y la GPU del compositor (DXGI).
+        physical_cores: cores,
+        logical_cores: cores,
+        memory_total,
+        memory_free,
+        os_name: "Windows",
+        os_version,
+        os_release: if build >= 22000 { "11" } else { "10" },
+        gpu_model: String::new(),
+        gpu_vendor_id: 0,
+    }
+}
+
+fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
+    let system = system();
     json!({
         "service": "IVS",
         "schema_version": "2025-01-25",
@@ -115,27 +170,26 @@ fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
         },
         "capabilities": {
             "cpu": {
-                "physical_cores": sysctl_u64("hw.physicalcpu").unwrap_or(1),
-                "logical_cores": sysctl_u64("hw.logicalcpu").unwrap_or(1),
+                "physical_cores": system.physical_cores,
+                "logical_cores": system.logical_cores,
                 "speed": null,
-                "name": cpu,
+                "name": system.cpu,
             },
-            "memory": { "total": total, "free": free },
+            "memory": { "total": system.memory_total, "free": system.memory_free },
             "gaming_features": null,
             "system": {
-                "version": os_version_string,
-                "name": "macOS",
+                "version": system.os_version,
+                "name": system.os_name,
                 "build": 0,
-                "release": release,
+                "release": system.os_release,
                 "revision": "",
                 "bits": 64,
                 "arm": cfg!(target_arch = "aarch64"),
                 "armEmulation": false,
             },
-            // Apple Silicon: la GPU es la del SoC (vendor_id 0x106b es Apple).
             "gpu": [{
-                "model": cpu,
-                "vendor_id": 0x106b,
+                "model": system.gpu_model,
+                "vendor_id": system.gpu_vendor_id,
                 "device_id": 0,
                 "dedicated_video_memory": 0,
                 "shared_system_memory": 0,
@@ -352,10 +406,12 @@ fn with_config_id(key: &str, user_key: &str, config_id: &str) -> String {
     if params.is_empty() { base.to_string() } else { format!("{base}?{}", params.join("&")) }
 }
 
+#[cfg(target_os = "macos")]
 fn sysctl_string(name: &str) -> Option<String> {
     platform::process::sysctl_string(name)
 }
 
+#[cfg(target_os = "macos")]
 fn sysctl_u64(name: &str) -> Option<u64> {
     platform::process::sysctl_u64(name)
 }

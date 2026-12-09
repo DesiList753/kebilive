@@ -330,7 +330,7 @@ impl MainView {
         if !self.probing.swap(true, std::sync::atomic::Ordering::AcqRel) {
             let (engine, slot, probing) = (self.engine.clone(), self.device_probe.clone(), self.probing.clone());
             cx.background_spawn(async move {
-                objc2::rc::autoreleasepool(|_| {
+                crate::engine::sys::autoreleasepool(|| {
                     // Sigue al micro elegido cuando se enchufa y vuelve al predeterminado si se desenchufa.
                     engine.check_audio_devices();
                     *slot.lock() = Some((devices::list_microphones(), devices::default_microphone()));
@@ -646,11 +646,11 @@ impl MainView {
     /// antes, sin UUID, lo toman de la pantalla que tienen si está conectada.
     /// No es una edición: no deja paso de deshacer.
     fn sync_displays(&mut self, cx: &mut Context<Self>) {
-        let ids = ::platform::cg::active_displays();
+        let ids = crate::engine::sys::active_displays();
         if ids == self.displays_seen {
             return;
         }
-        let displays: Vec<(u32, String)> = ids.iter().map(|&id| (id, ::platform::cg::display_uuid(id))).collect();
+        let displays: Vec<(u32, String)> = ids.iter().map(|&id| (id, crate::engine::sys::display_uuid(id))).collect();
         self.displays_seen = ids;
         let mut changed = false;
         for source in self.config.scenes.iter_mut().flat_map(|s| &mut s.sources) {
@@ -2505,7 +2505,11 @@ impl Render for PreviewView {
                             move |_, rects, window, cx| {
                                 for (canvas, rect) in &rects {
                                     if let Some((_, frame)) = frames.iter().find(|(c, _)| c == canvas) {
+                                        #[cfg(target_os = "macos")]
                                         window.paint_surface(*rect, frame.0.clone());
+                                        // Pendiente en Windows: pintar el frame del compositor.
+                                        #[cfg(windows)]
+                                        let _ = (rect, frame, &window);
                                     }
                                 }
                                 if rects.len() > 1 {

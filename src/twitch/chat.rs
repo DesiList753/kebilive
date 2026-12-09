@@ -7,8 +7,11 @@ use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{Receiver, Sender};
 use std::io::{ErrorKind, Read, Write};
 use std::ops::Range;
-use std::os::fd::AsFd;
-use std::os::unix::net::UnixStream;
+use rustix::fd::AsFd;
+#[cfg(windows)]
+use std::net::TcpStream as WakeStream;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream as WakeStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -87,7 +90,7 @@ pub enum ChatEvent {
 pub struct ChatHandle {
     outgoing: Sender<String>,
     stop: Arc<AtomicBool>,
-    waker: Option<UnixStream>,
+    waker: Option<WakeStream>,
 }
 
 impl ChatHandle {
@@ -113,7 +116,7 @@ impl Drop for ChatHandle {
 }
 
 /// Extremo del hilo del chat: se vuelve legible con cada `ChatHandle::wake`.
-struct Waker(Option<UnixStream>);
+struct Waker(Option<WakeStream>);
 
 impl Waker {
     fn drain(&self) {
@@ -124,11 +127,33 @@ impl Waker {
     }
 }
 
+/// Dos sockets conectados entre sí: lo que se escribe en uno se lee en el otro.
+#[cfg(unix)]
+fn wake_pair() -> std::io::Result<(WakeStream, WakeStream)> {
+    WakeStream::pair()
+}
+
+/// Dos sockets conectados entre sí: lo que se escribe en uno se lee en el otro.
+/// Windows no tiene `socketpair`: se conectan por la interfaz local.
+#[cfg(windows)]
+fn wake_pair() -> std::io::Result<(WakeStream, WakeStream)> {
+    use std::net::{Ipv4Addr, TcpListener};
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let a = WakeStream::connect(listener.local_addr()?)?;
+    let (b, peer) = listener.accept()?;
+    // Otro proceso local pudo conectarse antes al puerto.
+    if peer != a.local_addr()? {
+        return Err(std::io::Error::other("conexión local inesperada"));
+    }
+    a.set_nodelay(true)?;
+    Ok((a, b))
+}
+
 pub fn connect(client: Arc<Client>, login: String, events: async_channel::Sender<ChatEvent>) -> ChatHandle {
     let (outgoing, rx) = crossbeam_channel::bounded(32);
     let stop = Arc::new(AtomicBool::new(false));
     // Sin el par de sockets, el hilo se despierta cada `POLL` (como antes).
-    let pair = UnixStream::pair()
+    let pair = wake_pair()
         .and_then(|(a, b)| {
             a.set_nonblocking(true)?;
             b.set_nonblocking(true)?;
@@ -313,12 +338,13 @@ fn session(
 
 /// Espera a que `sock` tenga datos (o se cierre), a que se despierte el hilo o
 /// a que pase `timeout`. `true` sólo si hay algo que leer del socket.
-fn socket_ready(sock: &impl AsFd, wake: &UnixStream, waker: &Waker, timeout: Duration) -> bool {
+fn socket_ready(sock: &impl AsFd, wake: &WakeStream, waker: &Waker, timeout: Duration) -> bool {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let mut fds = [PollFd::new(sock, PollFlags::IN), PollFd::new(wake, PollFlags::IN)];
     // Se redondea hacia arriba al milisegundo (como antes): nunca antes de tiempo.
     let millis = timeout.as_millis().min(i32::MAX as u128 - 1) as i64 + 1;
-    let timeout = Timespec { tv_sec: millis / 1000, tv_nsec: (millis % 1000) * 1_000_000 };
+    // El tipo de cada campo depende del sistema.
+    let timeout = Timespec { tv_sec: (millis / 1000) as _, tv_nsec: ((millis % 1000) * 1_000_000) as _ };
     let ready = poll(&mut fds, Some(&timeout)).unwrap_or(0);
     let (sock_events, wake_events) = (fds[0].revents(), fds[1].revents());
     if !wake_events.is_empty() {
@@ -543,8 +569,8 @@ mod tests {
 
     #[test]
     fn idle_connection_sleeps_until_data_or_wake() {
-        let (mut server, sock) = UnixStream::pair().unwrap();
-        let (wake_tx, wake_rx) = UnixStream::pair().unwrap();
+        let (mut server, sock) = wake_pair().unwrap();
+        let (wake_tx, wake_rx) = wake_pair().unwrap();
         wake_tx.set_nonblocking(true).unwrap();
         wake_rx.set_nonblocking(true).unwrap();
         let (outgoing, _rx) = crossbeam_channel::bounded(2);

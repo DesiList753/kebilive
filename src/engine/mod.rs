@@ -1,20 +1,47 @@
 pub mod audio;
+#[cfg(target_os = "macos")]
 pub mod browser;
 pub mod capture;
+#[cfg(target_os = "macos")]
 pub mod compositor;
 pub mod core;
+#[cfg(target_os = "macos")]
 pub mod devices;
+pub mod encoding;
 pub mod enhanced;
 pub mod flv;
 pub mod gpu;
+#[cfg(target_os = "macos")]
 pub mod media;
 pub mod output;
 pub mod recorder;
 pub mod rtmp;
+#[cfg(target_os = "macos")]
 pub mod segment;
 pub mod sys;
+#[cfg(target_os = "macos")]
 pub mod video_encoder;
 pub mod voice;
+
+// Windows: las mismas piezas con las APIs de ese sistema.
+#[cfg(windows)]
+#[path = "windows/browser.rs"]
+pub mod browser;
+#[cfg(windows)]
+#[path = "windows/compositor.rs"]
+pub mod compositor;
+#[cfg(windows)]
+#[path = "windows/devices.rs"]
+pub mod devices;
+#[cfg(windows)]
+#[path = "windows/media.rs"]
+pub mod media;
+#[cfg(windows)]
+#[path = "windows/segment.rs"]
+pub mod segment;
+#[cfg(windows)]
+#[path = "windows/video_encoder.rs"]
+pub mod video_encoder;
 
 pub use self::core::{DestStats, Engine, FrameHealth, Stats};
 pub use self::output::DestState;

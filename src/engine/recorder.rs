@@ -179,8 +179,13 @@ const MIN_FREE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const SPACE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn check_free_space(dir: &Path) -> std::io::Result<()> {
-    let Ok(stats) = rustix::fs::statvfs(dir) else { return Ok(()) };
-    let free = stats.f_bavail.saturating_mul(stats.f_frsize);
+    #[cfg(unix)]
+    let free = {
+        let Ok(stats) = rustix::fs::statvfs(dir) else { return Ok(()) };
+        stats.f_bavail.saturating_mul(stats.f_frsize)
+    };
+    #[cfg(windows)]
+    let Some(free) = platform::fs::free_space(dir) else { return Ok(()) };
     if free < MIN_FREE_BYTES {
         let gb = free as f64 / 1e9;
         return Err(std::io::Error::other(trf!(
@@ -1120,11 +1125,9 @@ mod tests {
     #[ignore = "VideoToolbox; deja el MP4 en MIDULIVE_MP4_OUT"]
     fn codec_change_mid_recording_with_real_encoders() {
         use crate::config::{EncoderKind, H264Profile, RateControl};
-        use crate::engine::sys::{BufferPool, ColorMatrix};
+        use crate::engine::sys::test_frame;
         use crate::engine::video_encoder::{VideoEncoder, VideoEncoderConfig};
-        use objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
-        let pool = BufferPool::new(320, 180, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709).unwrap();
-        let frame = pool.next().unwrap();
+        let frame = test_frame::nv12(320, 180);
         let mut packets = Vec::new();
         for (profile, from) in [(H264Profile::Main, 0u64), (H264Profile::High, 30)] {
             let cfg = VideoEncoderConfig {

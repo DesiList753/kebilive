@@ -72,7 +72,11 @@ impl Machine for System {
         if !Path::new(path).is_file() {
             return None;
         }
-        objc2::rc::autoreleasepool(|_| {
+        // Pendiente en Windows (Media Foundation): la fuente toma el tamaño al reproducirse.
+        #[cfg(windows)]
+        return None;
+        #[cfg(target_os = "macos")]
+        crate::engine::sys::autoreleasepool(|| {
             let (size, turn) = platform::av::Asset::open(path).video_geometry()?;
             // Vídeos grabados en vertical: la transformación gira 90°.
             let rotated = turn.b.abs() > 0.5 && turn.c.abs() > 0.5;
@@ -85,6 +89,13 @@ impl Machine for System {
     }
 }
 
+/// Pendiente en Windows: sin pantallas, las capturas importadas quedan sin asignar.
+#[cfg(windows)]
+fn system_displays() -> Vec<ObsDisplay> {
+    Vec::new()
+}
+
+#[cfg(target_os = "macos")]
 fn system_displays() -> Vec<ObsDisplay> {
     use objc2_core_graphics::{CGDisplayCopyDisplayMode, CGDisplayMode};
 

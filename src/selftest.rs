@@ -365,12 +365,15 @@ fn save_png(frame: Option<crate::engine::sys::PixelBuffer>, path: &str) {
         eprintln!("sin frame para {path}");
         return;
     };
-    objc2::rc::autoreleasepool(|_| {
+    #[cfg(target_os = "macos")]
+    crate::engine::sys::autoreleasepool(|| {
         match platform::ci::write_png(&frame, path) {
             Ok(()) => println!("PNG {path}"),
             Err(e) => eprintln!("no se pudo guardar {path}: {e}"),
         }
     });
+    #[cfg(windows)]
+    eprintln!("no se pudo guardar {path}: sin implementar en Windows ({}×{})", frame.width(), frame.height());
 }
 
 fn value_of_arg(args: &[String], flag: &str) -> Option<String> {

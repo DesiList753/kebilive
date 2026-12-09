@@ -5,6 +5,13 @@
 //! los frameworks del sistema) vive en `crates/platform`, tras APIs seguras.
 #![forbid(unsafe_code)]
 
+// Mientras el motor de Windows esté a medias, parte del código común no tiene quien lo use allí.
+#![cfg_attr(windows, allow(dead_code))]
+
+// La capa de sistema se llama `platform` en los dos sistemas.
+#[cfg(windows)]
+extern crate platform_windows as platform;
+
 #[macro_use]
 mod i18n;
 mod config;
@@ -29,15 +36,24 @@ fn main() {
     // modo (`cargo run`, terminal), el proceso se reemplaza a sí mismo con ella
     // (`exec`, mismo PID): cambiar el entorno en marcha no es seguro, porque los
     // frameworks del sistema ya han creado hilos que podrían leerlo a la vez.
+    #[cfg(target_os = "macos")]
     if std::env::var_os("Malloc").is_none() {
         relaunch_with_env("Malloc", "1");
     }
     logging::init();
+    #[cfg(target_os = "macos")]
     log::info!(
         "Midulive {} · macOS {} · {}",
         env!("CARGO_PKG_VERSION"),
         platform::process::sysctl_string("kern.osproductversion").unwrap_or_default(),
         platform::process::sysctl_string("machdep.cpu.brand_string").unwrap_or_default(),
+    );
+    #[cfg(windows)]
+    log::info!(
+        "Midulive {} · Windows {} · {}",
+        env!("CARGO_PKG_VERSION"),
+        platform::process::os_version().unwrap_or_default(),
+        platform::process::cpu_brand().unwrap_or_default(),
     );
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == update::FINISH_FLAG) {
@@ -51,18 +67,25 @@ fn main() {
     if args.iter().any(|a| a == "--selftest") {
         // La prueba corre en un hilo; el principal atiende el run loop como en la app real
         // (AVFoundation lo necesita para entregar muestras).
-        std::thread::spawn(move || std::process::exit(selftest::run(&args)));
-        // Las fuentes de navegador necesitan NSApplication (sin icono en el Dock).
-        if let Some(mtm) = objc2::MainThreadMarker::new() {
-            let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
-            app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
+        #[cfg(target_os = "macos")]
+        {
+            std::thread::spawn(move || std::process::exit(selftest::run(&args)));
+            // Las fuentes de navegador necesitan NSApplication (sin icono en el Dock).
+            if let Some(mtm) = objc2::MainThreadMarker::new() {
+                let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+                app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
+            }
+            objc2_core_foundation::CFRunLoop::run();
+            return;
         }
-        objc2_core_foundation::CFRunLoop::run();
-        return;
+        // En Windows nada depende del bucle de mensajes del hilo principal.
+        #[cfg(windows)]
+        std::process::exit(selftest::run(&args));
     }
     ui::run();
 }
 
+#[cfg(target_os = "macos")]
 /// Reemplaza el proceso por el mismo ejecutable, con los mismos argumentos y
 /// `key=value` en el entorno. Sólo vuelve si no se pudo (y se sigue sin ella).
 fn relaunch_with_env(key: &str, value: &str) {

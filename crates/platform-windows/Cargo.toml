@@ -1,0 +1,20 @@
+[package]
+name = "midulive-platform-windows"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Capa segura sobre las APIs de Windows que usa Midulive (todo el FFI `unsafe` vive aquí)."
+publish = false
+
+[dependencies]
+log = "0.4.35"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Power",
+    "Win32_System_SystemInformation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
