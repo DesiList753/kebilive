@@ -4,11 +4,16 @@
 //! el bucle de render (`engine/core.rs`) sea el mismo en los dos sistemas.
 //!
 //! Hecho: capturas (pantallas y ventanas), imágenes, colores, textos y cuentas
-//! atrás, con recorte, opacidad y transiciones. Pendiente: chat y alertas
-//! de Twitch, máscaras, bordes y sombras, y quitar el fondo.
+//! atrás, chat y alertas de Twitch, con recorte, opacidad y transiciones.
+//! Pendiente: máscaras, bordes y sombras, y quitar el fondo.
+
+mod cards;
+mod chat_feed;
+mod twitch_alerts;
 
 use crate::config::{
-    ChatHighlight, ChatMessage, Countdown, CountdownFont, CountdownStyle, CountdownWeight, Scene, SourceKind, TwitchAlert, contain,
+    ChatHighlight, ChatMessage, ChatOverlayStyle, Countdown, CountdownFont, CountdownStyle, CountdownWeight, Scene, SourceKind,
+    TwitchAlert, TwitchAlertStyle, contain,
 };
 use crate::engine::gpu::Renderer;
 use crate::engine::sys::PixelBuffer;
@@ -17,6 +22,8 @@ use platform::text;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
+
+use cards::{CHAT_ENTRANCE, CHAT_EXIT, ChatPose};
 
 /// Frame de una fuente y, si se le quita el fondo, la máscara de la persona.
 pub struct SourceFrame {
@@ -31,6 +38,13 @@ enum Content {
 }
 
 const FULL_REGION: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+/// Lo que describe una tarjeta ya dibujada: si no cambia, vale la misma textura.
+#[derive(PartialEq)]
+enum CardKey {
+    Chat(Arc<ChatHighlight>, f32, ChatOverlayStyle),
+    Alert(Arc<TwitchAlert>, f32, TwitchAlertStyle),
+}
 
 /// Una capa ya resuelta: contenido y rectángulo de destino en el lienzo.
 #[derive(Clone)]
@@ -60,11 +74,6 @@ pub struct PendingRender {
     preview: Option<PixelBuffer>,
 }
 
-/// Capas de las fuentes «Alertas de Twitch» del último `compose`.
-pub struct TwitchLayers {
-    pub layers: Vec<Layer>,
-    pub preview_only: bool,
-}
 
 /// Dispositivo y pipelines que comparten los dos lienzos.
 #[derive(Clone)]
@@ -94,6 +103,22 @@ pub struct Compositor {
     sizes_changed: bool,
     /// Dónde queda la tarjeta del mensaje destacado en el lienzo.
     pub chat_rect: Option<(f32, f32, f32, f32)>,
+    /// Tarjetas ya dibujadas (mensaje destacado y alertas), por fuente.
+    cards: HashMap<u64, (CardKey, Option<Arc<Texture>>)>,
+    /// Reloj de las animaciones: el instante del frame que se compone.
+    clock: Instant,
+    /// Mensaje del chat destacado, desde cuándo entra y el que se está yendo.
+    chat: Option<Arc<ChatHighlight>>,
+    chat_since: Option<Instant>,
+    chat_leaving: Option<(Arc<ChatHighlight>, Instant, ChatPose)>,
+    /// Queda por componer el estado final reposado del mensaje.
+    chat_settling: bool,
+    feeds: HashMap<u64, chat_feed::Feed>,
+    feed_messages: Arc<Vec<ChatMessage>>,
+    feed_live: bool,
+    alert: twitch_alerts::Shown,
+    twitch_layers: Vec<Layer>,
+    twitch_preview_only: bool,
 }
 
 impl Compositor {
@@ -106,6 +131,18 @@ impl Compositor {
             native_sizes: HashMap::new(),
             sizes_changed: false,
             chat_rect: None,
+            cards: HashMap::new(),
+            clock: Instant::now(),
+            chat: None,
+            chat_since: None,
+            chat_leaving: None,
+            chat_settling: false,
+            feeds: HashMap::new(),
+            feed_messages: Arc::default(),
+            feed_live: false,
+            alert: twitch_alerts::Shown::default(),
+            twitch_layers: Vec::new(),
+            twitch_preview_only: false,
         }
     }
 
@@ -129,10 +166,23 @@ impl Compositor {
 
     pub fn clear_images(&self) {}
 
-    pub fn retain_sources(&mut self, keep: &HashMap<u64, bool>, _chat: Option<Arc<ChatHighlight>>) {
+    pub fn retain_sources(&mut self, keep: &HashMap<u64, bool>, chat: Option<Arc<ChatHighlight>>) {
+        self.feeds.retain(|id, _| keep.get(id) == Some(&true));
+        let same_message = matches!((&self.chat, &chat), (Some(old), Some(new)) if old.key == new.key);
+        if self.chat != chat && !same_message {
+            let pose = self.chat_entrance();
+            if let Some(old) = self.chat.take().filter(|_| pose.opacity > 0.0) {
+                self.chat_leaving = Some((old, self.clock, pose));
+            }
+            let free = self.chat_leaving.as_ref().map_or(self.clock, |(_, since, _)| self.clock.max(*since + CHAT_EXIT));
+            self.chat_since = chat.is_some().then_some(free);
+            self.chat_settling = true;
+        }
+        self.chat = chat;
         let before = self.native_sizes.len();
         self.native_sizes.retain(|id, _| keep.contains_key(id));
         self.texts.retain(|id, _| keep.contains_key(id));
+        self.cards.retain(|id, _| keep.contains_key(id));
         self.sizes_changed |= self.native_sizes.len() != before;
     }
 
@@ -177,6 +227,62 @@ impl Compositor {
         texture
     }
 
+    /// La tarjeta de la fuente `id` como textura. Sólo se vuelve a dibujar
+    /// cuando cambia `key`.
+    fn card_texture(&mut self, id: u64, key: CardKey, draw: impl FnOnce() -> Option<text::Bitmap>) -> Option<Arc<Texture>> {
+        if let Some((known, texture)) = self.cards.get(&id)
+            && *known == key
+        {
+            return texture.clone();
+        }
+        let device = self.gpu.renderer.device();
+        let texture = draw()
+            .and_then(|bitmap| Texture::from_bgra(device, bitmap.width, bitmap.height, &bitmap.bgra, bitmap.width as usize * 4))
+            .map(Arc::new);
+        self.cards.insert(id, (key, texture.clone()));
+        texture
+    }
+
+    /// Añade la tarjeta del mensaje destacado del chat, por donde vaya su animación.
+    fn compose_chat(&mut self, source: &crate::config::Source, style: &ChatOverlayStyle, layers: &mut Vec<Layer>) {
+        let Some((chat, pose)) = self.shown_chat() else {
+            // Ya se ha ido (o no había): sobra su tarjeta.
+            self.cards.remove(&source.id);
+            return;
+        };
+        let wrap = source.w.max(120.0);
+        let drawing = Instant::now();
+        let mut drawn = false;
+        let key = CardKey::Chat(chat.clone(), wrap, style.clone());
+        let texture = self.card_texture(source.id, key, || {
+            drawn = true;
+            text::draw_card(&cards::chat_card(&chat, style, wrap)?)
+        });
+        // Lo que tarda en dibujarse no se descuenta de su entrada: no la empieza a saltos.
+        if drawn && let Some(since) = &mut self.chat_since {
+            *since += drawing.elapsed();
+        }
+        let Some(texture) = texture else { return };
+        let (iw, ih) = (texture.width() as f32, texture.height() as f32);
+        self.note_size(source.id, (iw, ih));
+        // Si no cabe en su rectángulo, se reduce.
+        let fit = (source.w / iw).min(source.h / ih).min(1.0);
+        let (w, h) = (iw * fit, ih * fit);
+        // En horizontal va pegado al borde inferior izquierdo del rectángulo (crece
+        // hacia arriba); en vertical, centrado en él.
+        let (x, y) = if self.canvas.1 > self.canvas.0 {
+            (source.x + (source.w - w) / 2.0, source.y + (source.h - h) / 2.0)
+        } else {
+            (source.x, source.y + source.h - h)
+        };
+        if self.chat.is_some() {
+            self.chat_rect = Some((x, y, w, h));
+        }
+        // Sólo se desplaza: cambiar el tamaño del texto en cada fotograma lo hace temblar.
+        let y = y + pose.drop * (h * 0.4).clamp(16.0, 64.0);
+        layers.push(Layer { content: Content::Texture(texture), x, y, w, h, opacity: source.opacity * pose.opacity, region: FULL_REGION });
+    }
+
     /// Resuelve la escena en una lista de capas (no renderiza aún).
     pub fn compose_at(
         &mut self,
@@ -188,9 +294,26 @@ impl Compositor {
         let mut layers = Vec::with_capacity(scene.sources.len());
         for (index, source) in scene.sources.iter().enumerate() {
             if !source.visible || source.w < 1.0 || source.h < 1.0 || source.opacity <= 0.001 {
+                // Puede seguir viéndose en el otro lienzo: aquí ya no hay que prepararla.
+                self.feeds.remove(&source.id);
                 continue;
             }
             let texture = match &source.kind {
+                SourceKind::TwitchAlerts(style) => {
+                    self.compose_twitch_alerts(source, style);
+                    continue;
+                }
+                SourceKind::ChatFeed(style) => {
+                    self.note_size(source.id, (source.w, source.h));
+                    let device = self.gpu.renderer.device().clone();
+                    let feed = self.feeds.entry(source.id).or_insert_with(|| chat_feed::Feed::new(style));
+                    feed.draw(&device, source, style, self.feed_live, &mut layers);
+                    continue;
+                }
+                SourceKind::Chat(style) => {
+                    self.compose_chat(source, style, &mut layers);
+                    continue;
+                }
                 SourceKind::Color { rgb } => {
                     self.note_size(source.id, (source.w, source.h));
                     layers.push(Layer {
@@ -220,8 +343,6 @@ impl Compositor {
                     let (style, background) = countdown_style(&countdown.style);
                     self.text_texture(source.id, key, || text::render(&shown, &style, background.as_ref()))
                 }
-                // Pendiente: chat y alertas.
-                _ => None,
             };
             let Some(texture) = texture else { continue };
             let (iw, ih) = (texture.width() as f32, texture.height() as f32);
@@ -242,6 +363,9 @@ impl Compositor {
                 region: source.crop.uv((iw, ih)),
             });
         }
+        // Con la animación acabada, esto ya es su estado final.
+        self.chat_settling &= self.chat_animating();
+        self.alert.settling &= self.alert.animating(self.clock);
         layers
     }
 
@@ -266,28 +390,58 @@ impl Compositor {
         false
     }
 
-    pub fn set_clock(&mut self, _tick: Instant) {}
+    pub fn set_clock(&mut self, tick: Instant) {
+        self.clock = tick;
+    }
 
+    /// Por dónde va la entrada del mensaje del chat.
+    fn chat_entrance(&self) -> ChatPose {
+        self.chat_since.map_or(ChatPose::RESTED, |since| ChatPose::entering(self.clock.saturating_duration_since(since)))
+    }
+
+    /// El mensaje del chat que toca pintar y dónde: el que se está yendo o, en
+    /// cuanto deja el sitio, el actual.
+    fn shown_chat(&self) -> Option<(Arc<ChatHighlight>, ChatPose)> {
+        if let Some((chat, since, from)) = &self.chat_leaving
+            && let Some(pose) = from.leaving(self.clock.saturating_duration_since(*since))
+        {
+            return Some((chat.clone(), pose));
+        }
+        self.chat.as_ref().map(|chat| (chat.clone(), self.chat_entrance()))
+    }
+
+    /// El mensaje del chat o la alerta de Twitch siguen entrando o saliendo: hay
+    /// que componer cada frame aunque no cambie nada más.
     pub fn animating(&self) -> bool {
-        false
+        self.chat_animating() || self.alert.animating(self.clock)
     }
 
-    pub fn update_feeds(&mut self, _messages: &Arc<Vec<ChatMessage>>, _live: bool) -> bool {
-        false
+    fn chat_animating(&self) -> bool {
+        match &self.chat {
+            Some(_) => self.chat_since.is_some_and(|since| self.clock < since + CHAT_ENTRANCE),
+            None => self.chat_leaving.as_ref().is_some_and(|(_, since, _)| self.clock < *since + CHAT_EXIT),
+        }
     }
 
+    /// Pone al día las fuentes «Chat» con los últimos mensajes. Devuelve si hay
+    /// que volver a componer. Se llama en cada tick: sin novedades no hace nada.
+    pub fn update_feeds(&mut self, messages: &Arc<Vec<ChatMessage>>, live: bool) -> bool {
+        let changed = live != self.feed_live || !Arc::ptr_eq(messages, &self.feed_messages);
+        if changed {
+            self.feed_messages = messages.clone();
+            self.feed_live = live;
+        }
+        let device = self.gpu.renderer.device();
+        let mut render = false;
+        for feed in self.feeds.values_mut() {
+            render |= feed.update(device, messages, live, changed);
+        }
+        render
+    }
+
+    /// Sigue pendiente de componer el estado final reposado (dentro o fuera del todo).
     pub fn needs_chat_settle(&self) -> bool {
-        false
-    }
-
-    pub fn set_twitch_alert(&mut self, _alert: Option<Arc<TwitchAlert>>) {}
-
-    pub fn take_twitch_layers(&mut self) -> Option<TwitchLayers> {
-        None
-    }
-
-    pub fn shows_twitch_alert(&self) -> bool {
-        false
+        self.chat_settling || self.alert.settling
     }
 
     /// Tamaño de la salida de `target`.

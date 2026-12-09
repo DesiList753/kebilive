@@ -2,9 +2,9 @@
 //! memoria (BGRA con alfa premultiplicado, el formato de las fuentes).
 
 use std::sync::OnceLock;
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
@@ -206,6 +206,303 @@ pub fn render(text: &str, style: &Style, background: Option<&Background>) -> Opt
     unsafe { factories()?.render(text, style, background) }
         .map_err(|e| log::warn!("No se pudo dibujar el texto: {e}"))
         .ok()
+}
+
+
+// ---------- Tarjetas: cajas, imágenes y textos en una sola imagen ----------
+
+/// Texto de una línea ya medido, listo para ponerlo en una tarjeta.
+#[derive(Clone, Debug)]
+pub struct Line {
+    text: String,
+    style: Style,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Mide `text` en una línea. `None` si está vacío o no se puede medir.
+pub fn line(text: &str, style: &Style) -> Option<Line> {
+    let (width, height) = measure(text, style)?;
+    Some(Line { text: text.to_string(), style: style.clone(), width, height })
+}
+
+/// Imagen ya descodificada (BGRA premultiplicado, filas seguidas) que se pinta
+/// a su tamaño: quien la pone en una tarjeta la trae ya escalada.
+#[derive(Clone, Debug)]
+pub struct Image {
+    width: u32,
+    height: u32,
+    bgra: Vec<u8>,
+}
+
+impl Image {
+    pub fn from_bgra(width: u32, height: u32, bgra: Vec<u8>) -> Option<Self> {
+        let fits = width > 0 && height > 0 && width <= 16384 && height <= 16384;
+        (fits && bgra.len() == width as usize * height as usize * 4).then_some(Self { width, height, bgra })
+    }
+}
+
+/// Rectángulo redondeado relleno de un color. `rect`: x, y, ancho y alto, con
+/// el origen arriba a la izquierda.
+#[derive(Clone, Debug)]
+pub struct Fill {
+    pub rect: [f32; 4],
+    pub rgb: u32,
+    pub alpha: f32,
+    pub radius: f32,
+}
+
+/// Imagen con su esquina superior izquierda y el radio con que se recorta.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub image: Image,
+    pub at: (f32, f32),
+    pub radius: f32,
+}
+
+/// Imagen hecha de rectángulos redondeados (el primero, el fondo), imágenes y
+/// textos encima.
+#[derive(Clone, Debug, Default)]
+pub struct Card {
+    pub size: (f32, f32),
+    /// Se pintan en orden, antes que las imágenes y los textos.
+    pub fills: Vec<Fill>,
+    pub images: Vec<Picture>,
+    /// Cada texto con la esquina superior izquierda de su caja.
+    pub texts: Vec<(Line, (f32, f32))>,
+    /// Desenfoque de la sombra de imágenes y textos (0 = sin sombra).
+    pub shadow: f32,
+}
+
+type Target = ID2D1RenderTarget;
+
+impl Factories {
+    /// Imagen de `w`×`h`, transparente, con lo que pinte `draw`.
+    unsafe fn paint(&self, w: u32, h: u32, draw: impl FnOnce(&Target) -> windows::core::Result<()>) -> windows::core::Result<Bitmap> {
+        if w == 0 || h == 0 || w > 16384 || h > 16384 {
+            return Err(windows::core::Error::empty());
+        }
+        // SAFETY: objetos COM de este bloque; el mapa de bits se lee sólo
+        // mientras está bloqueado y dentro del tamaño que declara.
+        unsafe {
+            let bitmap = self.images.CreateBitmap(w, h, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
+            let properties = D2D1_RENDER_TARGET_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                ..Default::default()
+            };
+            let target = self.draw.CreateWicBitmapRenderTarget(&bitmap, &properties)?;
+            target.BeginDraw();
+            target.Clear(Some(&color(0, 0.0)));
+            // Sobre fondo transparente no hay subpíxeles que valgan: escala de grises.
+            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let drawn = draw(&target);
+            target.EndDraw(None, None)?;
+            drawn?;
+
+            let area = WICRect { X: 0, Y: 0, Width: w as i32, Height: h as i32 };
+            let lock = bitmap.Lock(&area, WICBitmapLockRead.0 as u32)?;
+            let stride = lock.GetStride()? as usize;
+            let (mut len, mut data) = (0u32, std::ptr::null_mut());
+            lock.GetDataPointer(&mut len, &mut data)?;
+            let row = w as usize * 4;
+            if data.is_null() || stride < row || (len as usize) < stride * (h as usize - 1) + row {
+                return Err(windows::core::Error::empty());
+            }
+            let mut bgra = vec![0u8; row * h as usize];
+            for (y, line) in bgra.chunks_exact_mut(row).enumerate() {
+                std::ptr::copy_nonoverlapping(data.add(y * stride), line.as_mut_ptr(), row);
+            }
+            Ok(Bitmap { width: w, height: h, bgra })
+        }
+    }
+
+    unsafe fn fill(&self, target: &Target, fill: &Fill) -> windows::core::Result<()> {
+        let [x, y, w, h] = fill.rect;
+        let radius = fill.radius.clamp(0.0, (w.min(h) / 2.0).max(0.0));
+        // SAFETY: las estructuras viven durante cada llamada.
+        unsafe {
+            let brush = target.CreateSolidColorBrush(&color(fill.rgb, fill.alpha.clamp(0.0, 1.0)), None)?;
+            let rect = D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h };
+            target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius }, &brush);
+        }
+        Ok(())
+    }
+
+    unsafe fn picture(&self, target: &Target, picture: &Picture) -> windows::core::Result<()> {
+        let image = &picture.image;
+        let (x, y) = picture.at;
+        let (w, h) = (image.width as f32, image.height as f32);
+        let properties = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        // SAFETY: `bgra` mide `width`×`height`×4 (lo garantiza `Image::from_bgra`)
+        // y Direct2D lo copia durante la llamada.
+        unsafe {
+            let size = D2D_SIZE_U { width: image.width, height: image.height };
+            let bitmap = target.CreateBitmap(size, Some(image.bgra.as_ptr().cast()), image.width * 4, &properties)?;
+            let rect = D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h };
+            if picture.radius > 0.0 {
+                let brush = target.CreateBitmapBrush(&bitmap, None, None)?;
+                brush.SetTransform(&Matrix3x2::translation(x, y));
+                let radius = picture.radius.min(w.min(h) / 2.0);
+                target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius }, &brush);
+            } else {
+                target.DrawBitmap(&bitmap, Some(&rect), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+            }
+        }
+        Ok(())
+    }
+
+    unsafe fn text(&self, target: &Target, line: &Line, at: (f32, f32)) -> windows::core::Result<()> {
+        // SAFETY: objetos COM de este bloque.
+        unsafe {
+            let (layout, _, _) = self.layout(&line.text, &line.style)?;
+            let brush = target.CreateSolidColorBrush(&color(line.style.rgb, 1.0), None)?;
+            target.DrawTextLayout(Vector2 { X: at.0, Y: at.1 }, &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        }
+        Ok(())
+    }
+
+    unsafe fn card(&self, card: &Card) -> windows::core::Result<Bitmap> {
+        let (w, h) = (card.size.0.ceil(), card.size.1.ceil());
+        if !(w.is_finite() && h.is_finite()) || w < 1.0 || h < 1.0 {
+            return Err(windows::core::Error::empty());
+        }
+        let (w, h) = (w as u32, h as u32);
+        // SAFETY: cada paso sólo usa objetos de las fábricas compartidas y el
+        // destino que recibe.
+        let fills = |target: &Target| card.fills.iter().try_for_each(|fill| unsafe { self.fill(target, fill) });
+        let content = |target: &Target| {
+            // SAFETY: ver `fills`.
+            card.images.iter().try_for_each(|picture| unsafe { self.picture(target, picture) })?;
+            // SAFETY: ver `fills`.
+            card.texts.iter().try_for_each(|(line, at)| unsafe { self.text(target, line, *at) })
+        };
+        // SAFETY: `paint` sólo usa objetos de las fábricas compartidas.
+        unsafe {
+            if card.shadow <= 0.0 {
+                return self.paint(w, h, |target| fills(target).and_then(|()| content(target)));
+            }
+            // Con sombra: el contenido aparte, para sacarla de su silueta.
+            let mut below = self.paint(w, h, fills)?;
+            let above = self.paint(w, h, content)?;
+            let shadow = shadow_of(&above, card.shadow);
+            for ((out, shade), top) in below.bgra.chunks_exact_mut(4).zip(&shadow).zip(above.bgra.chunks_exact(4)) {
+                over(out, [0, 0, 0, *shade]);
+                over(out, [top[0], top[1], top[2], top[3]]);
+            }
+            Ok(below)
+        }
+    }
+}
+
+/// Pone `src` (premultiplicado) encima de `dst`.
+fn over(dst: &mut [u8], src: [u8; 4]) {
+    let keep = 255 - u32::from(src[3]);
+    for (d, s) in dst.iter_mut().zip(src) {
+        *d = (u32::from(s) + (u32::from(*d) * keep + 127) / 255).min(255) as u8;
+    }
+}
+
+/// Alfa de la sombra de `image`: su silueta desenfocada `blur` píxeles, un
+/// poco más abajo y casi negra.
+fn shadow_of(image: &Bitmap, blur: f32) -> Vec<u8> {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let mut alpha: Vec<u8> = image.bgra.chunks_exact(4).map(|p| p[3]).collect();
+    let radius = ((blur * 0.5).round() as usize).clamp(1, 64);
+    let mut scratch = vec![0u8; alpha.len()];
+    // Tres pasadas de media en cada eje se parecen mucho a un desenfoque gaussiano.
+    for _ in 0..3 {
+        box_blur(&alpha, &mut scratch, w, h, radius, false);
+        box_blur(&scratch, &mut alpha, w, h, radius, true);
+    }
+    let down = (blur * 0.25).round() as usize;
+    let mut shadow = vec![0u8; alpha.len()];
+    for y in down..h {
+        for x in 0..w {
+            shadow[y * w + x] = (u32::from(alpha[(y - down) * w + x]) * 9 / 10) as u8;
+        }
+    }
+    shadow
+}
+
+/// Media de los `2·radius + 1` vecinos de cada punto, a lo ancho o a lo alto.
+fn box_blur(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize, vertical: bool) {
+    let (lines, len, step, stride) = if vertical { (w, h, w, 1) } else { (h, w, 1, w) };
+    let window = (radius * 2 + 1) as u32;
+    for line in 0..lines {
+        let at = |i: usize| line * stride + i * step;
+        let mut sum: u32 = (0..=radius.min(len.saturating_sub(1))).map(|i| u32::from(src[at(i)])).sum();
+        for i in 0..len {
+            dst[at(i)] = (sum / window) as u8;
+            if i + radius + 1 < len {
+                sum += u32::from(src[at(i + radius + 1)]);
+            }
+            if i >= radius {
+                sum -= u32::from(src[at(i - radius)]);
+            }
+        }
+    }
+}
+
+/// Dibuja `card` en una imagen de su tamaño.
+pub fn draw_card(card: &Card) -> Option<Bitmap> {
+    // SAFETY: `card` sólo usa objetos de las fábricas compartidas.
+    unsafe { factories()?.card(card) }.map_err(|e| log::warn!("No se pudo dibujar la tarjeta: {e}")).ok()
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+
+    #[test]
+    fn draws_fills_pictures_texts_and_shadow() {
+        let style = Style { size: 32.0, rgb: 0xFFFFFF, family: Family::System, weight: 500, tabular: false };
+        let hello = line("Hola 👋", &style).unwrap();
+        // Una imagen roja opaca de 20×20, recortada en círculo.
+        let red = Image::from_bgra(20, 20, [0u8, 0, 255, 255].repeat(400)).unwrap();
+        let mut card = Card {
+            size: (hello.width + 60.0, 80.0),
+            fills: vec![Fill { rect: [0.0, 0.0, hello.width + 60.0, 80.0], rgb: 0x101116, alpha: 1.0, radius: 12.0 }],
+            images: vec![Picture { image: red, at: (10.0, 30.0), radius: 10.0 }],
+            texts: vec![(hello, (40.0, 20.0))],
+            shadow: 0.0,
+        };
+        let plain = draw_card(&card).unwrap();
+        let pixel = |b: &Bitmap, x: u32, y: u32| {
+            let i = ((y * b.width + x) * 4) as usize;
+            [b.bgra[i], b.bgra[i + 1], b.bgra[i + 2], b.bgra[i + 3]]
+        };
+        assert_eq!(pixel(&plain, 0, 0)[3], 0, "esquina redondeada");
+        assert_eq!(pixel(&plain, 5, 40), [0x16, 0x11, 0x10, 255], "fondo");
+        assert_eq!(pixel(&plain, 20, 40), [0, 0, 255, 255], "centro de la imagen");
+        assert_eq!(pixel(&plain, 10, 30), [0x16, 0x11, 0x10, 255], "la esquina de la imagen se recorta");
+        assert!(plain.bgra.chunks_exact(4).any(|p| p == [255, 255, 255, 255]), "texto blanco");
+
+        // Sin fondo y con sombra: alrededor del texto queda negro translúcido.
+        card.fills.clear();
+        card.shadow = 8.0;
+        let shaded = draw_card(&card).unwrap();
+        assert!(shaded.bgra.chunks_exact(4).any(|p| p[0] == 0 && p[2] == 0 && (40..230).contains(&p[3])));
+    }
+
+    #[test]
+    fn box_blur_keeps_flat_areas_and_spreads_edges() {
+        let (w, h) = (9, 3);
+        let mut src = vec![0u8; w * h];
+        src[w + 4] = 90;
+        let mut dst = vec![0u8; w * h];
+        box_blur(&src, &mut dst, w, h, 1, false);
+        assert_eq!(&dst[w + 3..w + 6], &[30, 30, 30]);
+        assert_eq!(dst[w + 2], 0);
+        let mut down = vec![0u8; w * h];
+        box_blur(&dst, &mut down, w, h, 1, true);
+        assert_eq!((down[4], down[w + 4], down[2 * w + 4]), (10, 10, 10));
+    }
 }
 
 #[cfg(test)]
