@@ -1290,12 +1290,20 @@ impl SettingsView {
                 cx,
             ))
             .child(group(
-                tr("Sonido del Mac", "Mac sound"),
+                if cfg!(windows) { tr("Sonido del PC", "PC sound") } else { tr("Sonido del Mac", "Mac sound") },
                 [row(
                     tr("Audio del sistema", "System audio"),
                     Some(tr(
-                        "Captura lo que suena en el Mac (requiere el permiso de grabación de pantalla). El audio de Midulive se excluye.",
-                        "Captures what plays on the Mac (needs the screen recording permission). Midulive's own audio is left out.",
+                        if cfg!(windows) {
+                            "Captura lo que suena por la salida de audio predeterminada del PC."
+                        } else {
+                            "Captura lo que suena en el Mac (requiere el permiso de grabación de pantalla). El audio de Midulive se excluye."
+                        },
+                        if cfg!(windows) {
+                            "Captures what plays through the PC's default audio output."
+                        } else {
+                            "Captures what plays on the Mac (needs the screen recording permission). Midulive's own audio is left out."
+                        },
                     )),
                     Switch::new("system-enabled").checked(audio.system_enabled).on_change(on(main, |m, on: &bool, _, cx| {
                         m.config.audio.system_enabled = *on;

@@ -268,6 +268,9 @@ impl EncoderKind {
 
     pub fn label(self) -> &'static str {
         match self {
+            EncoderKind::H264Hardware if cfg!(windows) => "H.264 (GPU)",
+            EncoderKind::H264Software if cfg!(windows) => "H.264 (software)",
+            EncoderKind::HevcHardware if cfg!(windows) => "HEVC (GPU, Enhanced RTMP)",
             EncoderKind::H264Hardware => "Apple VT H.264 (hardware)",
             EncoderKind::H264Software => "Apple VT H.264 (software)",
             EncoderKind::HevcHardware => "Apple VT HEVC (hardware, Enhanced RTMP)",

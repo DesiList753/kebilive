@@ -39,6 +39,7 @@ pub fn status_item(main: &Entity<MainView>, cx: &App) -> Stateful<Div> {
     let found = findings(s, m.config.output.encoder);
     let level = gpu::level(&found);
     let text = match (&s.gpu.renderer, s.gpu.utilization) {
+        (Renderer::Failed, _) if cfg!(windows) => tr("GPU: sin Direct3D", "GPU: no Direct3D").to_string(),
         (Renderer::Failed, _) => tr("GPU: sin Metal", "GPU: no Metal").to_string(),
         (_, Some(u)) => trf!("GPU {u:.0} %", "GPU {u:.0}%"),
         (_, None) => "GPU".to_string(),
@@ -153,6 +154,9 @@ fn stages(s: &Stats, configured: EncoderKind, cx: &App) -> Div {
         #[cfg(windows)]
         Renderer::Direct3D { name } => (format!("Direct3D 11 · {name}"), Level::Ok),
         Renderer::Pending => (tr("Sin componer todavía", "Not compositing yet").into(), Level::Ok),
+        Renderer::Failed if cfg!(windows) => {
+            (tr("Sin GPU: no se pudo crear el dispositivo Direct3D 11", "No GPU: could not create the Direct3D 11 device").into(), Level::Bad)
+        }
         Renderer::Failed => (tr("Sin GPU: no se pudo crear el dispositivo Metal", "No GPU: could not create the Metal device").into(), Level::Bad),
     };
     let encoder_rows: Vec<Div> = if s.encoders.is_empty() {
@@ -206,6 +210,9 @@ fn stages(s: &Stats, configured: EncoderKind, cx: &App) -> Div {
 
 fn encoder_name(kind: EncoderKind, status: Option<&EncoderStatus>) -> String {
     let base = match kind {
+        EncoderKind::H264Hardware if cfg!(windows) => "Media Foundation H.264",
+        EncoderKind::HevcHardware if cfg!(windows) => "Media Foundation HEVC",
+        EncoderKind::H264Software if cfg!(windows) => tr("H.264 por software (CPU)", "H.264 software (CPU)"),
         EncoderKind::H264Hardware => "VideoToolbox H.264",
         EncoderKind::HevcHardware => "VideoToolbox HEVC",
         EncoderKind::H264Software => tr("VideoToolbox H.264 por software (CPU)", "VideoToolbox H.264 software (CPU)"),
