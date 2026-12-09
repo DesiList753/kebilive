@@ -121,10 +121,17 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
                 this.update_in(cx, |m, window, cx| {
                     if !is_supported_video(&path) {
                         window.push_notification(
-                            Notification::warning(tr(
-                                "macOS sólo reproduce MP4, MOV y M4V. Convierte el archivo a uno de esos formatos.",
-                                "macOS only plays MP4, MOV and M4V. Convert the file to one of those formats.",
-                            ))
+                            Notification::warning(if cfg!(windows) {
+                                tr(
+                                    "Midulive sólo reproduce MP4, MOV y M4V. Convierte el archivo a uno de esos formatos.",
+                                    "Midulive only plays MP4, MOV and M4V. Convert the file to one of those formats.",
+                                )
+                            } else {
+                                tr(
+                                    "macOS sólo reproduce MP4, MOV y M4V. Convierte el archivo a uno de esos formatos.",
+                                    "macOS only plays MP4, MOV and M4V. Convert the file to one of those formats.",
+                                )
+                            })
                             .title(tr("Formato de vídeo no compatible", "Unsupported video format")),
                             cx,
                         );
@@ -1895,10 +1902,17 @@ impl Render for SourceEditor {
                             div()
                                 .text_xs()
                                 .text_color(muted)
-                                .child(tr(
-                                    "En el preview: arrastra los tiradores laterales, o ⌥ + esquina.",
-                                    "In the preview: drag the side handles, or ⌥ + corner.",
-                                )),
+                                .child(if cfg!(windows) {
+                                    tr(
+                                        "En el preview: arrastra los tiradores laterales, o Alt + esquina.",
+                                        "In the preview: drag the side handles, or Alt + corner.",
+                                    )
+                                } else {
+                                    tr(
+                                        "En el preview: arrastra los tiradores laterales, o ⌥ + esquina.",
+                                        "In the preview: drag the side handles, or ⌥ + corner.",
+                                    )
+                                }),
                         ),
                     app,
                 ))

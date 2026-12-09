@@ -2132,7 +2132,7 @@ impl Render for TopBar {
                                     .ghost()
                                     .small()
                                     .icon(lucide("undo-2"))
-                                    .tooltip(tr("Deshacer (⌘Z)", "Undo (⌘Z)"))
+                                    .tooltip(format!("{} ({})", tr("Deshacer", "Undo"), super::shortcut("Z")))
                                     .disabled(!m.can_undo())
                                     .on_click(on(&main, |m, _: &ClickEvent, _, cx| m.undo(cx))),
                             )
@@ -2141,7 +2141,7 @@ impl Render for TopBar {
                                     .ghost()
                                     .small()
                                     .icon(lucide("redo-2"))
-                                    .tooltip(tr("Rehacer (⇧⌘Z)", "Redo (⇧⌘Z)"))
+                                    .tooltip(format!("{} ({})", tr("Rehacer", "Redo"), super::shift_shortcut("Z")))
                                     .disabled(!m.can_redo())
                                     .on_click(on(&main, |m, _: &ClickEvent, _, cx| m.redo(cx))),
                             ),
@@ -2151,7 +2151,7 @@ impl Render for TopBar {
                             .ghost()
                             .small()
                             .icon(IconName::Settings)
-                            .tooltip(tr("Ajustes (⌘,)", "Settings (⌘,)"))
+                            .tooltip(format!("{} ({})", tr("Ajustes", "Settings"), super::shortcut(",")))
                             .on_click(on(&main, |m, _: &ClickEvent, window, cx| settings::open(m, window, cx))),
                     )),
             )
@@ -3267,7 +3267,7 @@ impl Dock {
                 )
                 .child(div().flex_1().min_w_0().truncate().text_sm().child(scene.name.clone()))
                 .when(self.scene_hints && ix < 9, |el| {
-                    el.child(div().text_xs().text_color(theme.muted_foreground).child(format!("⌘{}", ix + 1)))
+                    el.child(div().text_xs().text_color(theme.muted_foreground).child(super::shortcut(&(ix + 1).to_string())))
                 })
                 .context_menu({
                     let weak = main.downgrade();
@@ -3577,14 +3577,25 @@ impl Dock {
                                             .text_color(palette::live())
                                             .child(tr("satura", "clipping"))
                                             .tooltip(|window, cx| {
-                                                Tooltip::new(tr(
-                                                    "La señal ya llega recortada del micrófono o de la interfaz. \
-                                                     Baja su ganancia de entrada (o el volumen de entrada en \
-                                                     Ajustes del Sistema → Sonido) hasta que deje de aparecer.",
-                                                    "The signal is already clipped when it leaves the microphone \
-                                                     or the interface. Lower its input gain (or the input volume \
-                                                     in System Settings → Sound) until this goes away.",
-                                                ))
+                                                Tooltip::new(if cfg!(windows) {
+                                                    tr(
+                                                        "La señal ya llega recortada del micrófono o de la interfaz. \
+                                                         Baja su ganancia de entrada (o el volumen de entrada en \
+                                                         Configuración → Sistema → Sonido) hasta que deje de aparecer.",
+                                                        "The signal is already clipped when it leaves the microphone \
+                                                         or the interface. Lower its input gain (or the input volume \
+                                                         in Settings → System → Sound) until this goes away.",
+                                                    )
+                                                } else {
+                                                    tr(
+                                                        "La señal ya llega recortada del micrófono o de la interfaz. \
+                                                         Baja su ganancia de entrada (o el volumen de entrada en \
+                                                         Ajustes del Sistema → Sonido) hasta que deje de aparecer.",
+                                                        "The signal is already clipped when it leaves the microphone \
+                                                         or the interface. Lower its input gain (or the input volume \
+                                                         in System Settings → Sound) until this goes away.",
+                                                    )
+                                                })
                                                 .build(window, cx)
                                             }),
                                     )
