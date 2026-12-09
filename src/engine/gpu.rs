@@ -109,10 +109,12 @@ fn device_utilization(registry_id: Option<u64>) -> Option<f32> {
     platform::iokit::accelerator_utilization(registry_id)
 }
 
-/// Pendiente en Windows (contadores de rendimiento «GPU Engine»).
+/// En Windows, el uso de la GPU más cargada según los contadores de rendimiento
+/// «GPU Engine» (los del Administrador de tareas). Es una tasa entre dos
+/// lecturas: la primera llamada aún no tiene dato.
 #[cfg(windows)]
 fn device_utilization(_registry_id: Option<u64>) -> Option<f32> {
-    None
+    platform::gpu::utilization()
 }
 
 // ---------- Diagnóstico ----------
@@ -343,9 +345,22 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn lee_el_uso_de_gpu() {
         // En cualquier Mac con GPU hay un IOAccelerator con estadísticas.
         let u = device_utilization(None).expect("uso de GPU");
         assert!((0.0..=100.0).contains(&u));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn lee_el_uso_de_gpu() {
+        // La primera lectura abre los contadores; la tasa llega con la segunda.
+        // Sin GPU (un servidor de integración continua) no hay contadores.
+        device_utilization(None);
+        std::thread::sleep(Duration::from_millis(1100));
+        if let Some(u) = device_utilization(None) {
+            assert!((0.0..=100.0).contains(&u));
+        }
     }
 }

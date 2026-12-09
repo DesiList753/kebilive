@@ -21,6 +21,7 @@ pub mod d3d;
 pub mod display;
 pub mod frame;
 pub mod fs;
+pub mod gpu;
 pub mod input;
 pub mod media;
 pub mod mf;
