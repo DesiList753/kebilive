@@ -1288,24 +1288,32 @@ impl SourceEditor {
                                         this.update_effects(|fx| fx.remove_background = on, cx);
                                     })),
                             )
-                            .child(
-                                Switch::new("fx-fast-cutout")
-                                    .small()
-                                    .label(tr("Recorte rápido", "Fast cutout"))
-                                    .checked(fx.fast_cutout)
-                                    .disabled(!fx.remove_background)
-                                    .on_change(cx.listener(|this, on: &bool, _, cx| {
-                                        let on = *on;
-                                        this.update_effects(|fx| fx.fast_cutout = on, cx);
-                                    })),
-                            ),
+                            // En Windows hay un solo modelo, ya ligero: no hay nada que elegir.
+                            .when(!cfg!(windows), |el| {
+                                el.child(
+                                    Switch::new("fx-fast-cutout")
+                                        .small()
+                                        .label(tr("Recorte rápido", "Fast cutout"))
+                                        .checked(fx.fast_cutout)
+                                        .disabled(!fx.remove_background)
+                                        .on_change(cx.listener(|this, on: &bool, _, cx| {
+                                            let on = *on;
+                                            this.update_effects(|fx| fx.fast_cutout = on, cx);
+                                        })),
+                                )
+                            }),
                     )
-                    .child(div().text_xs().text_color(muted).child(
+                    .child(div().text_xs().text_color(muted).child(if cfg!(windows) {
+                        tr(
+                            "Windows recorta a la persona con IA en la tarjeta gráfica. Necesita Windows 11 al día.",
+                            "Windows cuts out the person with AI on the graphics card. Needs an up-to-date Windows 11.",
+                        )
+                    } else {
                         tr(
                             "Vision recorta a la persona en el Neural Engine. El recorte rápido gasta la mitad de CPU con bordes algo peores.",
                             "Vision cuts out the person on the Neural Engine. Fast cutout uses half the CPU, with slightly rougher edges.",
-                        ),
-                    )),
+                        )
+                    })),
                 app,
             ));
         }

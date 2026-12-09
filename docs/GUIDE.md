@@ -61,7 +61,7 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 
 ## Effects and sources
 
-- **Effects** for any source with an image: rounded or circular mask, border, shadow and **background removal** for cameras (no green screen).
+- **Effects** for any source with an image: rounded or circular mask, border, shadow and **background removal** for cameras (no green screen). On Windows, background removal runs on the graphics card and needs an up-to-date Windows 11; elsewhere the camera stays whole.
 - **Scenes** switch with a cut, fade or fade through black, from 150 ms to 1.5 s.
 - **Browser source**: any `http(s)` URL or local HTML file, with a transparent background and custom CSS, at 10–60 fps. It only runs while visible in some scene. Page audio is not captured.
 - **Screen captures leave out macOS notifications** (banners and Notification Center), so a private message never shows up on stream or in a recording. You still see them. Turn it off in Settings → General.

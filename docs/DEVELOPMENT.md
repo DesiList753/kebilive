@@ -144,7 +144,7 @@ src/
 vendor/gpui-pre/       GPUI 0.3.12 with performance patches (see its MIDULIVE.md)
 crates/platform/       safe wrappers over macOS frameworks: all `unsafe` FFI lives here
 crates/platform-windows/  the same for Windows: Windows.Graphics.Capture, Direct3D 11, Media Foundation,
-                       WASAPI, DirectWrite and WebView2
+                       WASAPI, DirectWrite, WebView2 and Windows ML (background removal)
 src/engine/windows/    Windows versions of the engine modules that talk to the system (compositor,
                        devices, encoder, browser…), swapped in at compile time with `#[path]`
 ```
@@ -157,4 +157,4 @@ Every visible string carries both languages next to the code that uses it: `tr("
 
 ## Third-party licenses
 
-[`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) lists the licenses of every Rust crate in the app, the Lucide icons (ISC) and the trademark notice for platform logos; `bundle.sh` copies it into the app. Regenerate it with `./scripts/licenses.sh` (needs `cargo install --locked cargo-about --features cli`). `vendor/gpui-pre` is a copy of GPUI (Apache-2.0) with the changes described in its `MIDULIVE.md`.
+[`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) lists the licenses of every Rust crate in the app (macOS and Windows), the Lucide icons (ISC), the person segmentation model used on Windows (Apache-2.0) and the trademark notice for platform logos; `bundle.sh` and `package-windows.sh` copy it into the app. Regenerate it with `./scripts/licenses.sh` (needs `cargo install --locked cargo-about --features cli`). `vendor/gpui-pre` is a copy of GPUI (Apache-2.0) with the changes described in its `MIDULIVE.md`.

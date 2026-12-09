@@ -70,12 +70,15 @@ struct Shape {
     border_rgb: u32,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct LayerFx {
     /// Recorta a esta forma (y dibuja su borde).
     shape: Option<Shape>,
-    /// Capa de sombra: desenfoque (px de lienzo) y opacidad. Usa `shape` como forma.
+    /// Capa de sombra: desenfoque (px de lienzo) y opacidad. Usa `shape` (o la
+    /// silueta de `person`) como forma.
     shadow: Option<(f32, f32)>,
+    /// Máscara de la persona (quitar el fondo).
+    person: Option<Arc<Texture>>,
 }
 
 impl Layer {
@@ -91,7 +94,7 @@ impl Layer {
             h: h + blur * 3.0,
             opacity,
             region: FULL_REGION,
-            fx: LayerFx { shape: Some(shape), shadow: Some((blur, alpha)) },
+            fx: LayerFx { shape: Some(shape), shadow: Some((blur, alpha)), person: None },
         }
     }
 }
@@ -340,6 +343,7 @@ impl Compositor {
                 self.feeds.remove(&source.id);
                 continue;
             }
+            let mut person = None;
             let texture = match &source.kind {
                 SourceKind::TwitchAlerts(style) => {
                     self.compose_twitch_alerts(source, style);
@@ -374,7 +378,11 @@ impl Compositor {
                 | SourceKind::Window { .. }
                 | SourceKind::Camera { .. }
                 | SourceKind::Video { .. }
-                | SourceKind::Browser(_) => frame_for(index).and_then(|s| self.texture_of(&s.frame)),
+                | SourceKind::Browser(_) => {
+                    let live = frame_for(index);
+                    person = live.as_ref().and_then(|s| s.person.as_ref()?.texture().cloned());
+                    live.and_then(|s| self.texture_of(&s.frame))
+                }
                 SourceKind::Text { text, size, rgb } => {
                     let key = format!("{size} {rgb} {text}");
                     self.text_texture(source.id, key, || text::render(text, &text_style(*size, *rgb), None))
@@ -395,7 +403,9 @@ impl Compositor {
             self.note_size(source.id, (iw, ih));
             // "Contain": la parte visible nunca se deforma dentro de su rectángulo.
             let ((x, y, w, h), _) = contain(source.rect(), source.crop.visible((iw, ih)));
+            let region = source.crop.uv((iw, ih));
             let effects = &source.effects;
+            let person = person.filter(|_| effects.remove_background);
             let radius = match effects.mask {
                 Mask::None => 0.0,
                 Mask::Rounded => effects.radius.max(0.0),
@@ -407,7 +417,20 @@ impl Compositor {
             let shape = Shape { w: shape_w, h: shape_h, radius, border, border_rgb: effects.border_rgb };
             if effects.shadow {
                 let blur = (w.min(h) * 0.05).clamp(6.0, 48.0);
-                layers.push(Layer::shadow((x, y, w, h), shape, blur, 0.5, source.opacity));
+                layers.push(match &person {
+                    // La silueta de la persona proyecta su sombra en el mismo rectángulo.
+                    Some(person) => Layer {
+                        content: Content::Color(0),
+                        x,
+                        y: y + blur * 0.45,
+                        w,
+                        h,
+                        opacity: source.opacity,
+                        region,
+                        fx: LayerFx { shape: Some(shape), shadow: Some((blur, 0.5)), person: Some(person.clone()) },
+                    },
+                    None => Layer::shadow((x, y, w, h), shape, blur, 0.5, source.opacity),
+                });
             }
             let shaped = effects.mask != Mask::None || border > 0.0;
             layers.push(Layer {
@@ -417,8 +440,8 @@ impl Compositor {
                 w,
                 h,
                 opacity: source.opacity,
-                region: source.crop.uv((iw, ih)),
-                fx: LayerFx { shape: shaped.then_some(shape), shadow: None },
+                region,
+                fx: LayerFx { shape: shaped.then_some(shape), shadow: None, person },
             });
         }
         // Con la animación acabada, esto ya es su estado final.
@@ -540,6 +563,7 @@ impl Compositor {
                     opacity: layer.opacity * opacity,
                     shape,
                     shadow: layer.fx.shadow.map(|(blur, alpha)| (blur * sx, alpha)),
+                    person: layer.fx.person.as_deref(),
                 }
             })
             .collect();
@@ -776,5 +800,40 @@ mod tests {
         assert_eq!(layers.len(), 2);
         let output = comp.render(&layers, Target::Program).unwrap();
         assert_eq!(pixel(&output, 34, 34), [0, 255, 0]);
+    }
+
+    #[test]
+    fn removes_the_background_with_the_person_mask() {
+        let Some(gpu) = GpuResources::prepare() else { return };
+        let device = Device::shared().unwrap();
+        let mut comp = Compositor::new(gpu);
+        comp.set_canvas(128, 128);
+        let mut scene = Scene::new("Prueba");
+        scene.sources.push(Source::new("Fondo", SourceKind::Color { rgb: 0xFFFFFF }, (128, 128)));
+        let mut camera = Source::new("Cámara", SourceKind::Camera { device_id: String::new() }, (128, 128));
+        camera.set_rect((32.0, 32.0, 64.0, 64.0));
+        camera.effects.remove_background = true;
+        camera.effects.shadow = true;
+        scene.sources.push(camera);
+        // Cámara verde; la «persona» ocupa su mitad izquierda.
+        let green = Arc::new(Texture::from_bgra(&device, 16, 16, &[0, 255, 0, 255].repeat(16 * 16), 64).unwrap());
+        let row = [[255u8; 4].repeat(8), [0, 0, 0, 255].repeat(8)].concat();
+        let person = Arc::new(Texture::from_bgra(&device, 16, 16, &row.repeat(16), 64).unwrap());
+        let frame = || SourceFrame { frame: PixelBuffer::from(green.clone()), person: Some(PixelBuffer::from(person.clone())) };
+        let layers = comp.compose_at(&scene, 0, |index| (index == 1).then(frame));
+        assert_eq!(layers.len(), 3, "fondo, silueta y cámara");
+
+        let output = comp.render(&layers, Target::Program).unwrap();
+        assert_eq!(pixel(&output, 48, 64), [0, 255, 0], "la persona");
+        assert_eq!(pixel(&output, 88, 64), [255, 255, 255], "sin fondo de la cámara ni sombra al lado");
+        let [below, ..] = pixel(&output, 48, 97);
+        assert!(below < 250, "bajo la persona cae su sombra: {below}");
+        assert_eq!(pixel(&output, 88, 97), [255, 255, 255], "bajo el fondo quitado no hay sombra");
+
+        // Sin pedirlo, la máscara no se usa.
+        scene.sources[1].effects.remove_background = false;
+        let layers = comp.compose_at(&scene, 0, |index| (index == 1).then(frame));
+        let output = comp.render(&layers, Target::Program).unwrap();
+        assert_eq!(pixel(&output, 88, 64), [0, 255, 0]);
     }
 }

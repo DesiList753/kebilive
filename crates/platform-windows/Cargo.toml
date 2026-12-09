@@ -8,6 +8,8 @@ publish = false
 
 [dependencies]
 log = "0.4.35"
+windows-collections = "0.3"
+windows-future = "0.3"
 windows-numerics = "0.3"
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
@@ -28,7 +30,10 @@ windows = { version = "0.62", features = [
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
     "Win32_UI_WindowsAndMessaging",
+    "AI_MachineLearning",
     "Foundation",
+    "Foundation_Collections",
+    "Storage_Streams",
     "Graphics",
     "Graphics_Capture",
     "Graphics_DirectX",

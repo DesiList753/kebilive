@@ -290,6 +290,7 @@ cbuffer Uniforms : register(b0) {
     float4 shape;   // forma en px de destino: ancho, alto, radio de las esquinas, grosor del borde
     float4 quad;    // rectángulo en px de destino: ancho, alto; sombra: desenfoque (px), opacidad
     float4 border;  // color del borde (rgb); w: hay recorte de UV
+    float4 fx;      // x: recortar a la persona con la máscara (textura 1)
 };
 struct VertexOut {
     float4 position : SV_Position;
@@ -305,6 +306,7 @@ VertexOut vertex(uint id : SV_VertexID) {
     return o;
 }
 Texture2D source : register(t0);
+Texture2D person : register(t1);
 SamplerState smooth : register(s0);
 
 // Mantiene la muestra dentro del recorte: el filtrado lineal no debe mezclar
@@ -344,6 +346,13 @@ float4 sample_filtered(float2 uv) {
     return sum;
 }
 
+// Máscara de la persona con contraste, como en macOS: lo que el modelo ve a
+// medias (fondo que asoma, objetos dudosos) desaparece y el borde se afila sin
+// perder el antialias. Cubre la imagen entera: se muestrea con sus mismas UV.
+float matte(float2 uv) {
+    return smoothstep(0.3, 0.7, person.SampleLevel(smooth, uv, 0).r);
+}
+
 // Distancia con signo (en px) al rectángulo redondeado centrado: negativa dentro.
 float rounded_box(float2 p, float2 half_size, float r) {
     r = clamp(r, 0.0, min(half_size.x, half_size.y));
@@ -354,13 +363,29 @@ float rounded_box(float2 p, float2 half_size, float r) {
 float4 pixel(VertexOut i) : SV_Target {
     float opacity = params.y;
     float2 p = (i.local - 0.5) * quad.xy;
-    // Sombra: negro con la forma desenfocada.
+    // Sombra: negro con la forma (o la silueta de la persona) desenfocada.
     if (params.w > 0.5) {
-        float blur = max(quad.z, 0.5);
-        float a = 1.0 - smoothstep(-blur, blur, rounded_box(p, shape.xy * 0.5, shape.z));
+        float a;
+        if (fx.x > 0.5) {
+            float2 step = quad.z / max(quad.xy, float2(1.0, 1.0)) * (region.zw - region.xy);
+            float sum = 0.0;
+            for (int y = -1; y <= 1; y++) {
+                for (int x = -1; x <= 1; x++) {
+                    sum += matte(i.uv + float2(x, y) * step);
+                }
+            }
+            a = sum / 9.0;
+        } else {
+            float blur = max(quad.z, 0.5);
+            a = 1.0 - smoothstep(-blur, blur, rounded_box(p, shape.xy * 0.5, shape.z));
+        }
         return float4(0.0, 0.0, 0.0, a * quad.w * opacity);
     }
     float4 c = (params.x > 0.5 ? sample_filtered(i.uv) : color) * opacity;
+    // Quitar el fondo: la máscara deja sólo a la persona.
+    if (fx.x > 0.5) {
+        c *= matte(i.uv);
+    }
     // Máscara redondeada o circular y borde (antialias de 1 px).
     if (params.z > 0.5) {
         float d = rounded_box(p, shape.xy * 0.5, shape.z);
@@ -387,6 +412,7 @@ struct Uniforms {
     shape: [f32; 4],
     quad: [f32; 4],
     border: [f32; 4],
+    fx: [f32; 4],
 }
 
 /// Rectángulo redondeado centrado en el de la capa, en píxeles de destino.
@@ -418,6 +444,9 @@ pub struct Draw<'a> {
     pub shape: Option<Shape>,
     /// En vez del contenido, la sombra de `shape`: desenfoque (px) y opacidad.
     pub shadow: Option<(f32, f32)>,
+    /// Máscara de la persona (canal rojo, 0..=1) que cubre la textura entera:
+    /// deja sólo a la persona y, en una sombra, es la silueta que la proyecta.
+    pub person: Option<&'a Texture>,
 }
 
 /// Dibuja capas sobre texturas nuevas.
@@ -567,13 +596,15 @@ impl Renderer {
                     shape: [shape.width, shape.height, shape.radius, shape.border],
                     quad: [dw, dh, blur, shade],
                     border: [br, bg, bb, flag(draw.region != [0.0, 0.0, 1.0, 1.0])],
+                    fx: [flag(draw.person.is_some()), 0.0, 0.0, 0.0],
                 };
                 context.UpdateSubresource(&self.uniforms, 0, None, (&raw const uniforms).cast(), 0, 0);
-                context.PSSetShaderResources(0, Some(&[draw.texture.map(|t| t.view.clone())]));
+                let views = [draw.texture.map(|t| t.view.clone()), draw.person.map(|t| t.view.clone())];
+                context.PSSetShaderResources(0, Some(&views));
                 context.Draw(4, 0);
             }
             // Una textura no puede quedar enlazada como entrada y salida a la vez.
-            context.PSSetShaderResources(0, Some(&[None]));
+            context.PSSetShaderResources(0, Some(&[None, None]));
             context.OMSetRenderTargets(None, None);
             context.Flush();
         }
@@ -679,6 +710,40 @@ mod tests {
         assert!((126..=130).contains(&center), "centro al 50 %: {center}");
         assert!(center < edge && edge < far, "se aclara hacia fuera: {center} {edge} {far}");
         assert!(far >= 250, "lejos no hay sombra: {far}");
+    }
+
+    #[test]
+    fn cuts_out_the_person_with_its_mask() {
+        let Some(device) = Device::shared() else { return };
+        let renderer = Renderer::new(&device).expect("compositor");
+        let full = [0.0, 0.0, 1.0, 1.0];
+        let pixel = |pixels: &[u8], x: usize, y: usize| -> [u8; 4] { pixels[(y * 64 + x) * 4..][..4].try_into().unwrap() };
+        let red = Texture::from_bgra(&device, 64, 64, &[0u8, 0, 255, 255].repeat(64 * 64), 64 * 4).unwrap();
+        // La persona ocupa la mitad izquierda; la máscara tiene otra resolución.
+        let mask: Vec<u8> = (0..16 * 9).flat_map(|i| if i % 16 < 8 { [255u8; 4] } else { [0, 0, 0, 255] }).collect();
+        let mask = Texture::from_bgra(&device, 16, 9, &mask, 16 * 4).unwrap();
+        let white = Draw { color: [1.0; 4], rect: [0.0, 0.0, 64.0, 64.0], region: full, opacity: 1.0, ..Draw::default() };
+
+        let cut = Draw { texture: Some(&red), rect: [0.0, 0.0, 64.0, 64.0], region: full, opacity: 1.0, person: Some(&mask), ..Draw::default() };
+        let pixels = renderer.render(64, 64, &[white, cut]).unwrap().read_bgra().unwrap();
+        assert_eq!(pixel(&pixels, 8, 32), [0, 0, 255, 255], "la persona se ve");
+        assert_eq!(pixel(&pixels, 56, 32), [255, 255, 255, 255], "el fondo desaparece");
+
+        // Su sombra: la silueta, no el rectángulo.
+        let white = Draw { color: [1.0; 4], rect: [0.0, 0.0, 64.0, 64.0], region: full, opacity: 1.0, ..Draw::default() };
+        let shadow = Draw {
+            rect: [0.0, 0.0, 64.0, 64.0],
+            region: full,
+            opacity: 1.0,
+            shape: Some(Shape { width: 64.0, height: 64.0, ..Shape::default() }),
+            shadow: Some((4.0, 0.5)),
+            person: Some(&mask),
+            ..Draw::default()
+        };
+        let pixels = renderer.render(64, 64, &[white, shadow]).unwrap().read_bgra().unwrap();
+        let (under, beside) = (pixel(&pixels, 8, 32)[0], pixel(&pixels, 56, 32)[0]);
+        assert!((126..=130).contains(&under), "bajo la persona, al 50 %: {under}");
+        assert!(beside >= 250, "junto a ella no hay sombra: {beside}");
     }
 
     #[test]
