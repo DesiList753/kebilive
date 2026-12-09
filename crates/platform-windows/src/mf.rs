@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::*;
@@ -80,6 +80,9 @@ struct Job {
     keyframe: bool,
 }
 
+/// Lo que se espera a que un codificador termine de cerrarse.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
+
 struct Shared {
     stop: AtomicBool,
     bitrate_bps: AtomicU32,
@@ -137,8 +140,17 @@ impl Drop for VideoEncoder {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
         self.jobs = None;
-        if let Some(thread) = self.thread.take() {
+        let Some(thread) = self.thread.take() else { return };
+        // El cierre depende del controlador de la GPU: si se cuelga, no puede
+        // dejar colgado a quien suelta el codificador (parar la emisión).
+        let deadline = Instant::now() + CLOSE_TIMEOUT;
+        while !thread.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if thread.is_finished() {
             let _ = thread.join();
+        } else {
+            log::warn!("El codificador «{}» no termina de cerrarse: se deja atrás", self.name);
         }
     }
 }
@@ -377,6 +389,9 @@ impl Drop for Session {
     fn drop(&mut self) {
         // SAFETY: objetos válidos de este hilo; se avisa del final y se libera el codificador.
         unsafe {
+            // Lo que quede a medias se descarta antes: con frames pendientes, el
+            // codificador de AMD a veces no vuelve nunca de `END_STREAMING`.
+            let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
             let _ = self.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
             let _ = self.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
             let _ = self.activate.ShutdownObject();
