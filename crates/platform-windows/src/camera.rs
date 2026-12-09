@@ -258,25 +258,14 @@ impl Reader {
     /// Lee el tamaño y la orientación de lo que entrega el lector.
     unsafe fn refresh_format(&mut self) -> Result<(), String> {
         // SAFETY: llamadas COM sobre el lector de este hilo.
-        unsafe {
-            let current = self.reader.GetCurrentMediaType(VIDEO_STREAM).map_err(|e| e.to_string())?;
-            let size = current.GetUINT64(&MF_MT_FRAME_SIZE).map_err(|e| e.to_string())?;
-            let (width, height) = ((size >> 32) as u32, size as u32);
-            if width == 0 || height == 0 || width > 16384 || height > 16384 {
-                return Err(format!("tamaño de cámara no válido: {width}×{height}"));
-            }
-            // Sin el dato, RGB32 en memoria va de abajo arriba.
-            let stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(-(width as i32 * 4), |s| s as i32);
-            (self.width, self.height, self.stride) = (width, height, stride);
-            Ok(())
-        }
+        (self.width, self.height, self.stride) = unsafe { video_format(&self.reader, VIDEO_STREAM) }?;
+        Ok(())
     }
 
     /// Espera el siguiente frame. `Ok(true)` si dejó en `pixels` sus filas
     /// B-G-R-A de arriba abajo; `Ok(false)` si no había frame o nadie lo quería.
     unsafe fn read(&mut self, pixels: &mut Vec<u8>, wanted: &impl Fn() -> bool) -> Result<bool, String> {
-        // SAFETY: los punteros de salida apuntan a locales; el búfer sólo se
-        // lee mientras está bloqueado y dentro de sus límites (ver `copy_rows`).
+        // SAFETY: los punteros de salida apuntan a locales.
         unsafe {
             let mut flags = 0u32;
             let mut sample = None;
@@ -293,37 +282,71 @@ impl Reader {
             if !wanted() {
                 return Ok(false);
             }
-            let buffer = sample.ConvertToContiguousBuffer().map_err(|e| e.to_string())?;
-            let (width, height) = (self.width as usize, self.height as usize);
-            pixels.resize(width * height * 4, 0);
-
-            if let Ok(planar) = buffer.cast::<IMF2DBuffer>() {
-                let mut first: *mut u8 = std::ptr::null_mut();
-                let mut pitch = 0i32;
-                planar.Lock2D(&mut first, &mut pitch).map_err(|e| e.to_string())?;
-                let copied = !first.is_null() && pitch.unsigned_abs() as usize >= width * 4;
-                if copied {
-                    // `first` es la fila de arriba; con paso negativo las
-                    // siguientes quedan antes en memoria, dentro del búfer.
-                    copy_rows(first, pitch as isize, width, height, pixels);
-                }
-                let _ = planar.Unlock2D();
-                return Ok(copied);
-            }
-
-            let mut data: *mut u8 = std::ptr::null_mut();
-            let mut len = 0u32;
-            buffer.Lock(&mut data, None, Some(&mut len)).map_err(|e| e.to_string())?;
-            let pitch = self.stride.unsigned_abs() as usize;
-            let copied = !data.is_null() && pitch >= width * 4 && len as usize >= pitch * (height - 1) + width * 4;
-            if copied {
-                // De abajo arriba, la fila de arriba es la última del búfer.
-                let first = if self.stride < 0 { data.add(pitch * (height - 1)) } else { data };
-                copy_rows(first, self.stride as isize, width, height, pixels);
-            }
-            let _ = buffer.Unlock();
-            Ok(copied)
+            copy_rgb32(&sample, self.width, self.height, self.stride, pixels)
         }
+    }
+}
+
+/// Tamaño y paso por fila (negativo: de abajo arriba) del vídeo RGB32 que
+/// entrega `reader` en `stream`.
+///
+/// # Safety
+/// Hay que llamarla desde el hilo que usa el lector.
+pub(crate) unsafe fn video_format(reader: &IMFSourceReader, stream: u32) -> Result<(u32, u32, i32), String> {
+    // SAFETY: llamadas COM sobre un lector válido.
+    unsafe {
+        let current = reader.GetCurrentMediaType(stream).map_err(|e| e.to_string())?;
+        let size = current.GetUINT64(&MF_MT_FRAME_SIZE).map_err(|e| e.to_string())?;
+        let (width, height) = ((size >> 32) as u32, size as u32);
+        if width == 0 || height == 0 || width > 16384 || height > 16384 {
+            return Err(format!("tamaño de vídeo no válido: {width}×{height}"));
+        }
+        // Sin el dato, RGB32 en memoria va de abajo arriba.
+        let stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(-(width as i32 * 4), |s| s as i32);
+        Ok((width, height, stride))
+    }
+}
+
+/// Copia la imagen RGB32 de `sample` (de `width`×`height`) a `pixels`: filas
+/// B-G-R-A de arriba abajo con el alfa opaco. `Ok(false)` si el búfer no
+/// tiene el tamaño esperado.
+///
+/// # Safety
+/// `sample` debe ser una muestra de vídeo RGB32 del tamaño indicado.
+pub(crate) unsafe fn copy_rgb32(sample: &IMFSample, width: u32, height: u32, stride: i32, pixels: &mut Vec<u8>) -> Result<bool, String> {
+    // SAFETY: el búfer sólo se lee mientras está bloqueado y dentro de sus
+    // límites (ver `copy_rows`).
+    unsafe {
+        let buffer = sample.ConvertToContiguousBuffer().map_err(|e| e.to_string())?;
+        let (width, height) = (width as usize, height as usize);
+        pixels.resize(width * height * 4, 0);
+
+        if let Ok(planar) = buffer.cast::<IMF2DBuffer>() {
+            let mut first: *mut u8 = std::ptr::null_mut();
+            let mut pitch = 0i32;
+            planar.Lock2D(&mut first, &mut pitch).map_err(|e| e.to_string())?;
+            let copied = !first.is_null() && pitch.unsigned_abs() as usize >= width * 4;
+            if copied {
+                // `first` es la fila de arriba; con paso negativo las
+                // siguientes quedan antes en memoria, dentro del búfer.
+                copy_rows(first, pitch as isize, width, height, pixels);
+            }
+            let _ = planar.Unlock2D();
+            return Ok(copied);
+        }
+
+        let mut data: *mut u8 = std::ptr::null_mut();
+        let mut len = 0u32;
+        buffer.Lock(&mut data, None, Some(&mut len)).map_err(|e| e.to_string())?;
+        let pitch = stride.unsigned_abs() as usize;
+        let copied = !data.is_null() && pitch >= width * 4 && len as usize >= pitch * (height - 1) + width * 4;
+        if copied {
+            // De abajo arriba, la fila de arriba es la última del búfer.
+            let first = if stride < 0 { data.add(pitch * (height - 1)) } else { data };
+            copy_rows(first, stride as isize, width, height, pixels);
+        }
+        let _ = buffer.Unlock();
+        Ok(copied)
     }
 }
 

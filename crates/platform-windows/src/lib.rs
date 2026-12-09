@@ -22,6 +22,7 @@ pub mod display;
 pub mod frame;
 pub mod fs;
 pub mod input;
+pub mod media;
 pub mod mf;
 pub mod process;
 pub mod text;

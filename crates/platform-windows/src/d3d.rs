@@ -155,16 +155,22 @@ impl Texture {
     /// Textura con los píxeles de `bgra` (filas de `stride` bytes).
     pub fn from_bgra(device: &Arc<Device>, width: u32, height: u32, bgra: &[u8], stride: usize) -> Option<Self> {
         let texture = Self::new(device, width, height, false)?;
-        let needed = stride.checked_mul(height as usize - 1)?.checked_add(width as usize * 4)?;
-        if stride < width as usize * 4 || bgra.len() < needed {
-            return None;
+        texture.write_bgra(bgra, stride).then_some(texture)
+    }
+
+    /// Sustituye el contenido por los píxeles de `bgra` (filas de `stride`
+    /// bytes). `false` si no cubren la textura.
+    pub(crate) fn write_bgra(&self, bgra: &[u8], stride: usize) -> bool {
+        let row = self.width as usize * 4;
+        let needed = stride.checked_mul(self.height as usize - 1).and_then(|n| n.checked_add(row));
+        if stride < row || needed.is_none_or(|needed| bgra.len() < needed) {
+            return false;
         }
-        // SAFETY: `bgra` cubre `height` filas de `stride` bytes (comprobado
-        // arriba) y la textura mide `width`×`height`.
+        // SAFETY: `bgra` cubre `height` filas de `stride` bytes (comprobado arriba).
         unsafe {
-            device.context.UpdateSubresource(&texture.texture, 0, None, bgra.as_ptr().cast(), stride as u32, 0);
+            self.device.context.UpdateSubresource(&self.texture, 0, None, bgra.as_ptr().cast(), stride as u32, 0);
         }
-        Some(texture)
+        true
     }
 
     pub fn width(&self) -> u32 {
