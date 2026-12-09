@@ -40,6 +40,7 @@ platform = { package = "midulive-platform", path = "crates/platform" }
 rustix = { version = "1", features = ["event", "fs"] }
 
 [target.'cfg(windows)'.dependencies]
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 platform-windows = { package = "midulive-platform-windows", path = "crates/platform-windows" }
 rustix = { version = "1", features = ["event", "net"] }
 

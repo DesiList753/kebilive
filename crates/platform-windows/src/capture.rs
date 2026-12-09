@@ -1,0 +1,368 @@
+//! Captura de pantallas y ventanas con Windows.Graphics.Capture: cada frame
+//! llega como textura de la GPU, sin pasar por memoria principal.
+
+use crate::d3d::{Device, Texture, TexturePool};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Foundation::TypedEventHandler;
+use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Graphics::SizeInt32;
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
+use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GWL_EXSTYLE, GetClientRect, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, WS_EX_TOOLWINDOW,
+};
+use windows::core::{BOOL, Interface, PWSTR};
+
+const MONITORINFOF_PRIMARY: u32 = 1;
+
+/// Pantalla conectada.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Monitor {
+    /// El `HMONITOR`: vale mientras la pantalla siga conectada.
+    pub id: u32,
+    /// Nombre del dispositivo (`\\.\DISPLAY1`): el mismo tras apagarla y encenderla.
+    pub device: String,
+    pub width: u32,
+    pub height: u32,
+    pub primary: bool,
+}
+
+/// Pantallas conectadas, la principal primero.
+pub fn monitors() -> Vec<Monitor> {
+    unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
+        // SAFETY: `list` es el `Vec` que pasa `monitors`, vivo durante la enumeración.
+        let list = unsafe { &mut *(list.0 as *mut Vec<Monitor>) };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        // SAFETY: `info` lleva su tamaño y empieza por un MONITORINFO.
+        if unsafe { GetMonitorInfoW(monitor, (&raw mut info).cast::<MONITORINFO>()) }.as_bool() {
+            let area = info.monitorInfo.rcMonitor;
+            list.push(Monitor {
+                id: monitor.0 as usize as u32,
+                device: utf16_until_nul(&info.szDevice),
+                width: (area.right - area.left).max(0) as u32,
+                height: (area.bottom - area.top).max(0) as u32,
+                primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+            });
+        }
+        true.into()
+    }
+    let mut list: Vec<Monitor> = Vec::new();
+    // SAFETY: la función sólo se llama durante esta llamada, con el puntero a `list`.
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut list as isize)) };
+    list.sort_by_key(|m| !m.primary);
+    list
+}
+
+/// Ventana que se puede capturar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Window {
+    /// El `HWND`.
+    pub id: u32,
+    pub title: String,
+    /// Nombre del ejecutable, sin ruta ni extensión.
+    pub app: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Ventanas visibles con título, salvo las de esta aplicación.
+pub fn windows() -> Vec<Window> {
+    unsafe extern "system" fn each(window: HWND, list: LPARAM) -> BOOL {
+        // SAFETY: `list` es el `Vec` que pasa `windows`, vivo durante la enumeración.
+        let list = unsafe { &mut *(list.0 as *mut Vec<Window>) };
+        if let Some(found) = describe(window) {
+            list.push(found);
+        }
+        true.into()
+    }
+    let mut list: Vec<Window> = Vec::new();
+    // SAFETY: la función sólo se llama durante esta llamada, con el puntero a `list`.
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&raw mut list as isize)) };
+    list
+}
+
+fn describe(window: HWND) -> Option<Window> {
+    // SAFETY: las consultas de una ventana aceptan cualquier `HWND` (fallan si
+    // ya no existe) y los búferes llevan su tamaño.
+    unsafe {
+        if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
+            return None;
+        }
+        if GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {
+            return None;
+        }
+        // Las ventanas «ocultas» de otros escritorios virtuales y de apps suspendidas.
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size_of::<u32>() as u32);
+        if cloaked != 0 {
+            return None;
+        }
+        let mut process = 0u32;
+        GetWindowThreadProcessId(window, Some(&mut process));
+        if process == 0 || process == GetCurrentProcessId() {
+            return None;
+        }
+        let length = GetWindowTextLengthW(window);
+        if length <= 0 {
+            return None;
+        }
+        let mut title = vec![0u16; length as usize + 1];
+        let copied = GetWindowTextW(window, &mut title).max(0) as usize;
+        let title = String::from_utf16_lossy(&title[..copied.min(title.len())]);
+        let mut rect = RECT::default();
+        GetClientRect(window, &mut rect).ok()?;
+        let (width, height) = ((rect.right - rect.left).max(0) as u32, (rect.bottom - rect.top).max(0) as u32);
+        if title.trim().is_empty() || width < 16 || height < 16 {
+            return None;
+        }
+        Some(Window { id: window.0 as usize as u32, title, app: process_name(process).unwrap_or_default(), width, height })
+    }
+}
+
+fn process_name(process: u32) -> Option<String> {
+    // SAFETY: el handle se cierra antes de salir y el búfer lleva su tamaño.
+    let path = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let result = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(handle);
+        result.ok()?;
+        String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())])
+    };
+    let file = path.rsplit(['\\', '/']).next()?;
+    Some(file.strip_suffix(".exe").unwrap_or(file).to_string())
+}
+
+fn utf16_until_nul(buf: &[u16]) -> String {
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len])
+}
+
+/// Lo que se captura.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// `Monitor::id`.
+    Monitor(u32),
+    /// `Window::id`.
+    Window(u32),
+}
+
+/// ¿Sigue existiendo lo que se captura?
+pub fn target_exists(target: Target) -> bool {
+    match target {
+        Target::Monitor(id) => monitors().iter().any(|m| m.id == id),
+        // SAFETY: `IsWindow` acepta cualquier valor.
+        Target::Window(id) => unsafe { IsWindow(Some(HWND(id as usize as *mut _))) }.as_bool(),
+    }
+}
+
+/// Captura en marcha: entrega cada frame hasta que se suelta.
+pub struct CaptureSession {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    /// El sistema cerró la captura (ventana cerrada, pantalla desconectada).
+    closed: Arc<AtomicBool>,
+}
+
+impl CaptureSession {
+    /// Empieza a capturar `target` con `device`. Con cada frame nuevo se pregunta
+    /// a `wanted`; si lo quiere, se copia y se entrega a `on_frame` (desde un
+    /// hilo del sistema). Devuelve `None` si no se pudo
+    /// arrancar (el motivo queda en el registro).
+    pub fn start(
+        device: &Arc<Device>,
+        target: Target,
+        cursor: bool,
+        wanted: impl Fn() -> bool + Send + Sync + 'static,
+        on_frame: impl Fn(Arc<Texture>) + Send + Sync + 'static,
+    ) -> Option<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let closed = Arc::new(AtomicBool::new(false));
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
+        let (device, stop_flag, closed_flag) = (device.clone(), stop.clone(), closed.clone());
+        // Un hilo propio mantiene el apartamento de WinRT y la sesión mientras dura.
+        let thread = std::thread::Builder::new()
+            .name("midulive-capture".into())
+            .spawn(move || {
+                // SAFETY: se empareja con `RoUninitialize` al salir si tuvo éxito.
+                let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
+                let running = run(&device, target, cursor, Arc::new(wanted), Arc::new(on_frame), closed_flag);
+                if let Err(e) = &running {
+                    log::warn!("No se pudo capturar {target:?}: {e}");
+                }
+                let _ = ready_tx.send(running.is_ok());
+                if let Ok(running) = running {
+                    while !stop_flag.load(Ordering::Relaxed) {
+                        std::thread::park_timeout(std::time::Duration::from_millis(200));
+                    }
+                    running.close();
+                }
+                if initialized {
+                    // SAFETY: empareja el `RoInitialize` de este hilo; los objetos
+                    // de WinRT creados aquí ya se han soltado.
+                    unsafe { RoUninitialize() };
+                }
+            })
+            .ok()?;
+        let session = Self { stop, thread: Some(thread), closed };
+        ready_rx.recv().ok().filter(|&started| started).map(|_| session)
+    }
+
+    /// ¿Cerró el sistema la captura? Hay que crear otra para seguir.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for CaptureSession {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Los objetos de una captura en marcha.
+struct Running {
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+}
+
+impl Running {
+    fn close(self) {
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+    }
+}
+
+/// Estado del manejador de frames.
+struct Frames {
+    device: Arc<Device>,
+    d3d: IDirect3DDevice,
+    size: SizeInt32,
+    textures: TexturePool,
+}
+
+// SAFETY: `IDirect3DDevice` es ágil (de hilo libre) y el resto ya es `Send`;
+// sólo lo usa el manejador, tras un `Mutex`.
+unsafe impl Send for Frames {}
+
+fn run(
+    device: &Arc<Device>,
+    target: Target,
+    cursor: bool,
+    wanted: Arc<dyn Fn() -> bool + Send + Sync>,
+    on_frame: Arc<dyn Fn(Arc<Texture>) + Send + Sync>,
+    closed: Arc<AtomicBool>,
+) -> windows::core::Result<Running> {
+    let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+    // SAFETY: los handles pueden no ser válidos ya: la función falla sin más.
+    let item: GraphicsCaptureItem = unsafe {
+        match target {
+            Target::Monitor(id) => interop.CreateForMonitor(HMONITOR(id as usize as *mut _))?,
+            Target::Window(id) => interop.CreateForWindow(HWND(id as usize as *mut _))?,
+        }
+    };
+    let dxgi: IDXGIDevice = device.device.cast()?;
+    // SAFETY: `dxgi` es un dispositivo válido.
+    let d3d: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?;
+    let size = item.Size()?;
+    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size)?;
+    let session = pool.CreateCaptureSession(&item)?;
+    // Versiones antiguas de Windows 10 no dejan elegirlo: se sigue con lo que haya.
+    let _ = session.SetIsCursorCaptureEnabled(cursor);
+    let _ = session.SetIsBorderRequired(false);
+
+    let frames = std::sync::Mutex::new(Frames { device: device.clone(), d3d, size, textures: TexturePool::new(false) });
+    pool.FrameArrived(&TypedEventHandler::new(move |pool: windows::core::Ref<Direct3D11CaptureFramePool>, _| {
+        let Some(pool) = pool.as_ref() else { return Ok(()) };
+        // Un pánico no puede atravesar el marco del sistema.
+        let delivered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> windows::core::Result<()> {
+            let frame = pool.TryGetNextFrame()?;
+            let mut frames = frames.lock().unwrap_or_else(|e| e.into_inner());
+            let content = frame.ContentSize()?;
+            if content.Width != frames.size.Width || content.Height != frames.size.Height {
+                // La ventana cambió de tamaño: los siguientes frames ya llegan con el nuevo.
+                frames.size = content;
+                if content.Width > 0 && content.Height > 0 {
+                    pool.Recreate(&frames.d3d, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, content)?;
+                }
+                return frame.Close();
+            }
+            if !wanted() {
+                return frame.Close();
+            }
+            let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
+            // SAFETY: la superficie de un frame de captura es una textura 2D.
+            let source: ID3D11Texture2D = unsafe { access.GetInterface()? };
+            let (device, width, height) = (frames.device.clone(), content.Width as u32, content.Height as u32);
+            // El frame vuelve al sistema al cerrarlo: se copia a una textura propia.
+            if let Some(texture) = frames.textures.next(&device, width, height) {
+                texture.copy_from(&source);
+                drop(frames);
+                on_frame(texture);
+            }
+            frame.Close()
+        }));
+        match delivered {
+            Ok(result) => result,
+            Err(_) => Ok(()),
+        }
+    }))?;
+    item.Closed(&TypedEventHandler::new(move |_, _| {
+        closed.store(true, Ordering::Relaxed);
+        Ok(())
+    }))?;
+    session.StartCapture()?;
+    Ok(Running { pool, session })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_monitors_with_the_primary_first() {
+        let list = monitors();
+        // En una sesión sin pantalla (CI) no hay ninguna.
+        if let Some(first) = list.first() {
+            assert!(first.primary && first.width > 0 && first.height > 0 && !first.device.is_empty());
+            assert!(target_exists(Target::Monitor(first.id)));
+        }
+        assert!(!target_exists(Target::Window(0)));
+    }
+
+    #[test]
+    fn captures_frames_of_the_primary_monitor() {
+        let (Some(device), Some(monitor)) = (Device::shared(), monitors().into_iter().next()) else { return };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let session = CaptureSession::start(&device, Target::Monitor(monitor.id), true, || true, move |frame| {
+            let _ = tx.send(frame);
+        });
+        // Sin sesión interactiva (CI, servicio) la captura no arranca.
+        let Some(session) = session else { return };
+        let frame = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("un frame");
+        assert_eq!((frame.width(), frame.height()), (monitor.width, monitor.height));
+        assert_eq!(frame.read_bgra().unwrap().len(), (monitor.width * monitor.height * 4) as usize);
+        assert!(!session.is_closed());
+    }
+}

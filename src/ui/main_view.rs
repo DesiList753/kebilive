@@ -2166,6 +2166,9 @@ struct PreviewView {
     main: Entity<MainView>,
     engine: Engine,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Último frame de cada lienzo ya convertido en imagen para pintarlo.
+    #[cfg(windows)]
+    images: Vec<(Canvas, crate::engine::sys::PixelBuffer, std::sync::Arc<RenderImage>)>,
     #[cfg(test)]
     renders: usize,
     _subs: [Subscription; 2],
@@ -2293,10 +2296,43 @@ impl PreviewView {
             main,
             engine,
             bounds: Rc::new(Cell::new(None)),
+            #[cfg(windows)]
+            images: Vec::new(),
             #[cfg(test)]
             renders: 0,
             _subs,
         }
+    }
+
+    /// Los frames del preview como imágenes de GPUI. En Windows GPUI no pinta
+    /// texturas ajenas: el frame se baja de la GPU y se le entrega en memoria.
+    #[cfg(windows)]
+    fn frame_images(
+        &mut self,
+        frames: &[(Canvas, crate::engine::sys::PixelBuffer)],
+        window: &mut Window,
+    ) -> ArrayVec<(Canvas, std::sync::Arc<RenderImage>), 2> {
+        let mut old = std::mem::take(&mut self.images);
+        let mut out = ArrayVec::new();
+        for (canvas, frame) in frames {
+            let known = old.iter().position(|(c, f, _)| c == canvas && f == frame);
+            let image = match known {
+                Some(at) => old.swap_remove(at).2,
+                None => {
+                    let (width, height) = (frame.width() as u32, frame.height() as u32);
+                    let Some(bytes) = frame.to_memory().and_then(|memory| memory.into_bytes()) else { continue };
+                    let Some(pixels) = image::RgbaImage::from_raw(width, height, bytes) else { continue };
+                    std::sync::Arc::new(RenderImage::new([image::Frame::new(pixels)]))
+                }
+            };
+            self.images.push((*canvas, frame.clone(), image.clone()));
+            out.push((*canvas, image));
+        }
+        // Las que ya no se pintan se sacan del atlas de la ventana.
+        for (_, _, image) in old {
+            let _ = window.drop_image(image);
+        }
+        out
     }
 
     /// Rectángulos en pantalla de los lienzos visibles según el último frame pintado.
@@ -2427,6 +2463,13 @@ impl Render for PreviewView {
                 eprintln!("[ui] preview render {n}");
             }
         }
+        #[cfg(windows)]
+        let frames = {
+            let shown = self.main.read(cx).shown_canvas_sizes();
+            let frames: ArrayVec<(Canvas, crate::engine::sys::PixelBuffer), 2> =
+                shown.iter().filter_map(|(c, _)| Some((*c, self.engine.preview_frame(*c)?))).collect();
+            self.frame_images(&frames, _window)
+        };
         let m = self.main.read(cx);
         let editing = m.editing_canvas();
         let canvas_size = m.config.canvas_size(editing);
@@ -2437,6 +2480,7 @@ impl Render for PreviewView {
         });
         let empty = m.config.active_scene().sources.is_empty();
         self.engine.preview_seen();
+        #[cfg(target_os = "macos")]
         let frames: ArrayVec<(Canvas, crate::engine::sys::PixelBuffer), 2> =
             canvases.iter().filter_map(|(c, _)| Some((*c, self.engine.preview_frame(*c)?))).collect();
         let hide_chat = self.hide_chat_buttons(cx);
@@ -2507,9 +2551,8 @@ impl Render for PreviewView {
                                     if let Some((_, frame)) = frames.iter().find(|(c, _)| c == canvas) {
                                         #[cfg(target_os = "macos")]
                                         window.paint_surface(*rect, frame.0.clone());
-                                        // Pendiente en Windows: pintar el frame del compositor.
                                         #[cfg(windows)]
-                                        let _ = (rect, frame, &window);
+                                        let _ = window.paint_image(*rect, *rect, Corners::default(), frame.clone(), 0, false);
                                     }
                                 }
                                 if rects.len() > 1 {

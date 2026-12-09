@@ -14,6 +14,9 @@ pub enum Renderer {
     Pending,
     /// Compone en la GPU con este dispositivo.
     Metal { name: String, registry_id: u64 },
+    /// Compone en la GPU con Direct3D 11 (Windows).
+    #[cfg(windows)]
+    Direct3D { name: String },
     /// No se pudo crear el dispositivo Metal o compilar los shaders.
     Failed,
 }

@@ -14,6 +14,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod aac;
+pub mod capture;
+pub mod d3d;
 pub mod display;
 pub mod frame;
 pub mod fs;
