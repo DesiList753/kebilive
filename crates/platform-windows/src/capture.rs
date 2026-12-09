@@ -150,7 +150,7 @@ fn process_name(process: u32) -> Option<String> {
     Some(file.strip_suffix(".exe").unwrap_or(file).to_string())
 }
 
-fn utf16_until_nul(buf: &[u16]) -> String {
+pub(crate) fn utf16_until_nul(buf: &[u16]) -> String {
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..len])
 }

@@ -35,7 +35,18 @@ const COUNTDOWN_PAGE_TEXT_CENTER_Y: f32 = 8.0 + COUNTDOWN_PAGE_FONT * 1.15 / 2.0
 pub struct ObsDisplay {
     pub id: u32,
     pub uuid: String,
+    /// Cómo la guarda OBS para Windows: la ruta de interfaz de su monitor.
+    /// Vacía en macOS, donde OBS guarda el mismo `uuid`.
+    pub monitor: String,
     /// Resolución en píxeles reales (la que captura OBS).
+    pub pixels: (u32, u32),
+}
+
+/// Ventana abierta.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObsWindow {
+    pub id: u32,
+    pub title: String,
     pub pixels: (u32, u32),
 }
 
@@ -45,6 +56,15 @@ pub trait Machine {
     fn displays(&self) -> Vec<ObsDisplay>;
     fn microphones(&self) -> Vec<String>;
     fn cameras(&self) -> Vec<String>;
+    /// Cámaras conectadas con su nombre: (id, nombre).
+    fn camera_names(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// Ventana abierta ahora de la aplicación `app` (su ejecutable, sin
+    /// extensión): la de título `title` o, si no hay, otra de la misma.
+    fn window(&self, _title: &str, _app: &str) -> Option<ObsWindow> {
+        None
+    }
     fn image_size(&self, path: &str) -> Option<(f32, f32)>;
     /// Tamaño de la imagen de un vídeo, ya girado según su orientación.
     fn video_size(&self, path: &str) -> Option<(f32, f32)>;
@@ -64,6 +84,15 @@ impl Machine for System {
     }
     fn cameras(&self) -> Vec<String> {
         crate::engine::devices::list_cameras().into_iter().map(|d| d.id).collect()
+    }
+    fn camera_names(&self) -> Vec<(String, String)> {
+        crate::engine::devices::list_cameras().into_iter().map(|d| (d.id, d.name)).collect()
+    }
+    #[cfg(windows)]
+    fn window(&self, title: &str, app: &str) -> Option<ObsWindow> {
+        let windows = platform::capture::windows();
+        let found = &windows[best_window(windows.iter().map(|w| (w.title.as_str(), w.app.as_str())), title, app)?];
+        Some(ObsWindow { id: found.id, title: found.title.clone(), pixels: (found.width, found.height) })
     }
     fn image_size(&self, path: &str) -> Option<(f32, f32)> {
         crate::engine::compositor::image_size(path)
@@ -88,10 +117,17 @@ impl Machine for System {
     }
 }
 
-/// Pendiente en Windows: sin pantallas, las capturas importadas quedan sin asignar.
 #[cfg(windows)]
 fn system_displays() -> Vec<ObsDisplay> {
-    Vec::new()
+    platform::capture::monitors()
+        .into_iter()
+        .map(|m| ObsDisplay {
+            id: m.id,
+            monitor: platform::display::display_interface(m.id),
+            uuid: m.device,
+            pixels: (m.width, m.height),
+        })
+        .collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -107,7 +143,7 @@ fn system_displays() -> Vec<ObsDisplay> {
                 CGDisplayMode::pixel_width(mode.as_deref()) as u32,
                 CGDisplayMode::pixel_height(mode.as_deref()) as u32,
             );
-            ObsDisplay { id, uuid, pixels }
+            ObsDisplay { id, uuid, monitor: String::new(), pixels }
         })
         .collect()
 }
@@ -148,7 +184,7 @@ impl Ini {
             if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
                 section = name.to_string();
             } else if let Some((key, value)) = line.split_once('=') {
-                ini.0.entry(section.clone()).or_default().insert(key.trim().to_string(), value.trim().to_string());
+                ini.0.entry(section.clone()).or_default().insert(key.trim().to_string(), unescape(value.trim()));
             }
         }
         ini
@@ -169,6 +205,27 @@ impl Ini {
             _ => None,
         }
     }
+}
+
+/// Deshace el escapado con que OBS guarda los valores (`\\`, `\n` y `\r`): sin
+/// él, las rutas de Windows salen con las barras dobladas.
+fn unescape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        let escaped = match (c, chars.peek()) {
+            ('\\', Some('\\')) => '\\',
+            ('\\', Some('n')) => '\n',
+            ('\\', Some('r')) => '\r',
+            _ => {
+                out.push(c);
+                continue;
+            }
+        };
+        chars.next();
+        out.push(escaped);
+    }
+    out
 }
 
 fn read_json(path: &Path) -> Value {
@@ -350,15 +407,71 @@ fn normalize_server(platform: Platform, server: &str) -> String {
 
 fn encoder_kind(id: &str) -> Option<EncoderKind> {
     let id = id.to_ascii_lowercase();
-    if id.contains("hevc") || id.contains("h265") {
+    // En Windows los de la tarjeta gráfica se llaman por su marca y, si no dicen otra cosa, son H.264.
+    let graphics_card = ["nvenc", "amf", "amd", "qsv"].iter().any(|brand| id.contains(brand));
+    if id.contains("av1") {
+        None
+    } else if id.contains("hevc") || id.contains("h265") {
         Some(EncoderKind::HevcHardware)
     } else if id.contains("x264") || id == "com.apple.videotoolbox.videoencoder.h264" {
         Some(EncoderKind::H264Software)
-    } else if id.contains("h264") || id.contains("avc") {
+    } else if id.contains("h264") || id.contains("avc") || graphics_card {
         Some(EncoderKind::H264Hardware)
     } else {
         None
     }
+}
+
+/// «título:clase:ejecutable», como guarda OBS para Windows la ventana de una
+/// captura → (título, ejecutable).
+fn obs_window(saved: &str) -> (String, String) {
+    let mut parts = saved.split(':').map(obs_unquote);
+    let title = parts.next().unwrap_or_default();
+    (title, parts.nth(1).unwrap_or_default())
+}
+
+/// «nombre:ruta», como guarda OBS para Windows una cámara → (nombre, ruta).
+fn obs_device(saved: &str) -> (String, String) {
+    let (name, path) = saved.split_once(':').unwrap_or((saved, ""));
+    (obs_unquote(name), obs_unquote(path))
+}
+
+/// Dentro de cada parte de esas listas, OBS escribe «#3A» por «:» y «#22» por «#».
+fn obs_unquote(part: &str) -> String {
+    part.replace("#3A", ":").replace("#22", "#")
+}
+
+/// Entre `windows` (título y aplicación de cada una), la que capturaba OBS:
+/// la de la aplicación `app` con ese título o, si no, otra de la misma. Sin
+/// aplicación guardada, sólo vale el título.
+#[cfg(any(windows, test))]
+fn best_window<'a>(windows: impl Iterator<Item = (&'a str, &'a str)>, title: &str, app: &str) -> Option<usize> {
+    let app = app.to_ascii_lowercase();
+    let app = app.strip_suffix(".exe").unwrap_or(&app);
+    let mut same_app = None;
+    for (index, (found_title, found_app)) in windows.enumerate() {
+        let from_app = !app.is_empty() && found_app.eq_ignore_ascii_case(app);
+        if found_title == title && (from_app || app.is_empty()) {
+            return Some(index);
+        }
+        if from_app && same_app.is_none() {
+            same_app = Some(index);
+        }
+    }
+    same_app
+}
+
+/// La cámara de Midulive que es la misma que una de OBS para Windows. Los dos
+/// nombran al dispositivo con la misma ruta salvo por la categoría del final
+/// (`#{…}\global`); las cámaras virtuales no tienen ruta y van por su nombre.
+fn match_camera(cameras: &[(String, String)], name: &str, path: &str) -> Option<String> {
+    let device = |path: &str| path.rsplit_once("#{").map_or(path, |(device, _)| device).to_ascii_lowercase();
+    let wanted = device(path);
+    cameras
+        .iter()
+        .find(|(id, _)| !wanted.is_empty() && device(id) == wanted)
+        .or_else(|| cameras.iter().find(|(_, found)| !name.is_empty() && found == name))
+        .map(|(id, _)| id.clone())
 }
 
 fn nearest_audio_bitrate(kbps: f64) -> u32 {
@@ -556,7 +669,7 @@ impl Importer<'_> {
             out.record_dir = dir;
         }
         if let Some(format) = format
-            && format != "mp4"
+            && !matches!(format.as_str(), "mp4" | "hybrid_mp4" | "fragmented_mp4")
         {
             self.notes.push(format!("Grabación en «{format}» de OBS: Midulive graba en MP4"));
         }
@@ -670,12 +783,66 @@ impl Importer<'_> {
         opacity.clamp(0.0, 1.0)
     }
 
-    fn display(&mut self, name: &str, uuid: Option<&str>) -> Option<ObsDisplay> {
-        let found = uuid.and_then(|u| self.displays.iter().find(|d| d.uuid.eq_ignore_ascii_case(u)).cloned());
+    /// La pantalla que OBS guardó como `saved` (su UUID en macOS, la ruta de su
+    /// monitor en Windows) o, si no está, la principal.
+    fn display(&mut self, name: &str, saved: Option<&str>) -> Option<ObsDisplay> {
+        let is_saved = |d: &&ObsDisplay| {
+            saved.is_some_and(|s| d.uuid.eq_ignore_ascii_case(s) || (!d.monitor.is_empty() && d.monitor.eq_ignore_ascii_case(s)))
+        };
+        let found = self.displays.iter().find(is_saved).cloned();
         if found.is_none() {
             self.note(format!("«{name}»: la pantalla de OBS no está conectada; se usa la principal"));
         }
         found.or_else(|| self.displays.first().cloned())
+    }
+
+    /// Factor que pasa un recorte de OBS (en píxeles de la pantalla) a los de
+    /// la imagen que captura Midulive.
+    fn display_crop_factor(&self, pixels: (f32, f32)) -> (f32, f32) {
+        // Windows entrega la pantalla a su resolución; macOS, ya reducida al lienzo.
+        let fit = if cfg!(windows) { 1.0 } else { capture_fit(pixels, self.canvas) };
+        (fit, fit)
+    }
+
+    /// Captura de pantalla de `display`, con el tamaño que tenía en OBS.
+    fn display_capture(&mut self, source: &Value, display: ObsDisplay, show_cursor: bool) -> Mapped {
+        let pixels = (display.pixels.0 as f32, display.pixels.1 as f32);
+        let crop_factor = self.display_crop_factor(pixels);
+        let opacity = self.opacity(source);
+        let uuid = (!display.uuid.is_empty()).then(|| display.uuid.clone());
+        let kind = SourceKind::Display { display_id: display.id, show_cursor, uuid };
+        Mapped::Visual { kind, native: Some(pixels), crop_factor, opacity }
+    }
+
+    /// Captura de ventana o de juego de OBS para Windows, que no guarda un id
+    /// sino el título y el ejecutable: se busca la ventana abierta ahora.
+    fn named_window(&mut self, source: &Value) -> Mapped {
+        let name = source["name"].as_str().unwrap_or("");
+        let s = &source["settings"];
+        let game = source["id"] == "game_capture";
+        // Versiones antiguas guardaban `capture_any_fullscreen` en vez del modo.
+        let any_fullscreen = match s["capture_mode"].as_str() {
+            Some(mode) => mode != "window",
+            None => s["capture_any_fullscreen"].as_bool().unwrap_or(true),
+        };
+        if game && any_fullscreen {
+            let hint = "captura de cualquier juego a pantalla completa: añade el juego como captura de ventana";
+            return Mapped::Unsupported(format!("«{name}» ({hint})"));
+        }
+        let (saved_title, exe) = obs_window(s["window"].as_str().unwrap_or(""));
+        if game {
+            self.note(format!("«{name}»: la captura de juego pasa a ser una captura de ventana"));
+        }
+        let (window_id, title, native) = match self.machine.window(&saved_title, &exe) {
+            Some(window) => (window.id, window.title, Some((window.pixels.0 as f32, window.pixels.1 as f32))),
+            None => {
+                let app = if exe.is_empty() { saved_title.as_str() } else { exe.as_str() };
+                self.note(format!("«{name}»: la ventana de {app} no está abierta ahora; vuelve a elegirla"));
+                (0, saved_title, None)
+            }
+        };
+        let opacity = self.opacity(source);
+        Mapped::Visual { kind: SourceKind::Window { window_id, title }, native, crop_factor: (1.0, 1.0), opacity }
     }
 
     fn map(&mut self, source: &Value) -> Mapped {
@@ -685,8 +852,19 @@ impl Importer<'_> {
         let unsupported = |what: &str| Mapped::Unsupported(format!("«{name}» ({what})"));
         let visual = |kind, native, crop_factor, opacity| Mapped::Visual { kind, native, crop_factor, opacity };
         match id {
-            "coreaudio_input_capture" => Mapped::Mic,
-            "coreaudio_output_capture" | "sck_audio_capture" => Mapped::SystemAudio,
+            "coreaudio_input_capture" | "wasapi_input_capture" => Mapped::Mic,
+            "coreaudio_output_capture" | "sck_audio_capture" | "wasapi_output_capture" => Mapped::SystemAudio,
+            "wasapi_process_output_capture" => unsupported("audio de una sola aplicación"),
+            // OBS para Windows: la pantalla va por la ruta de su monitor («DUMMY» si no se eligió).
+            "monitor_capture" => {
+                let saved = s["monitor_id"].as_str().filter(|id| *id != "DUMMY");
+                let Some(display) = self.display(name, saved) else {
+                    return unsupported("no hay pantallas");
+                };
+                self.display_capture(source, display, s["capture_cursor"].as_bool().unwrap_or(true))
+            }
+            "game_capture" => self.named_window(source),
+            "window_capture" if s["window"].is_string() => self.named_window(source),
             "screen_capture" | "display_capture" | "window_capture" => {
                 let show_cursor = s["show_cursor"].as_bool().unwrap_or(true);
                 let kind = if id == "window_capture" { 1 } else if id == "display_capture" { 0 } else { s["type"].as_u64().unwrap_or(0) };
@@ -695,12 +873,7 @@ impl Importer<'_> {
                         let Some(display) = self.display(name, s["display_uuid"].as_str()) else {
                             return unsupported("no hay pantallas");
                         };
-                        let pixels = (display.pixels.0 as f32, display.pixels.1 as f32);
-                        let fit = capture_fit(pixels, self.canvas);
-                        let opacity = self.opacity(source);
-                        let uuid = (!display.uuid.is_empty()).then(|| display.uuid.clone());
-                        let kind = SourceKind::Display { display_id: display.id, show_cursor, uuid };
-                        visual(kind, Some(pixels), (fit, fit), opacity)
+                        self.display_capture(source, display, show_cursor)
                     }
                     1 => {
                         let window_id = s["window"].as_u64().unwrap_or(0) as u32;
@@ -731,6 +904,23 @@ impl Importer<'_> {
                 let opacity = self.opacity(source);
                 visual(SourceKind::Camera { device_id }, Some(native), (1.0, 1.0), opacity)
             }
+            // OBS para Windows (DirectShow).
+            "dshow_input" => {
+                let saved = s["video_device_id"].as_str().unwrap_or("");
+                let (device, path) = obs_device(saved);
+                let device_id = match_camera(&self.machine.camera_names(), &device, &path).unwrap_or_else(|| {
+                    if !saved.is_empty() {
+                        self.note(format!("«{name}»: la cámara {device} no está conectada ahora; vuelve a elegirla"));
+                    }
+                    // Sin cámara que le corresponda, se deja la ruta de OBS: no abre ninguna otra.
+                    path
+                });
+                // Resolución «personalizada» (1) o la que prefiera el dispositivo.
+                let custom = s["res_type"].as_u64() == Some(1);
+                let native = s["resolution"].as_str().filter(|_| custom).and_then(parse_size).unwrap_or((1920.0, 1080.0));
+                let opacity = self.opacity(source);
+                visual(SourceKind::Camera { device_id }, Some(native), (1.0, 1.0), opacity)
+            }
             "image_source" => {
                 let path = s["file"].as_str().unwrap_or("").to_string();
                 let native = self.machine.image_size(&path);
@@ -746,23 +936,31 @@ impl Importer<'_> {
                 let opacity = self.opacity(source) * alpha;
                 visual(SourceKind::Color { rgb }, Some(native), (1.0, 1.0), opacity)
             }
-            "text_ft2_source" | "text_ft2_source_v2" => {
-                let from_file = s["from_file"].as_bool() == Some(true);
-                let text = if from_file {
-                    s["text_file"].as_str().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
+            "text_ft2_source" | "text_ft2_source_v2" | "text_gdiplus" | "text_gdiplus_v2" | "text_gdiplus_v3" => {
+                // El texto de Windows (GDI+) guarda lo mismo que el de FreeType con otras claves.
+                let gdi = id.starts_with("text_gdiplus");
+                let (from_file, file, color) = if gdi { ("read_from_file", "file", "color") } else { ("from_file", "text_file", "color1") };
+                let text = if s[from_file].as_bool() == Some(true) {
+                    s[file].as_str().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
                 } else {
                     s["text"].as_str().unwrap_or("").to_string()
                 };
-                let size = f32_of(&s["font"]["size"]).unwrap_or(32.0);
-                let (rgb, _) = obs_color(&s["color1"]).unwrap_or((0xFFFFFF, 1.0));
+                let default_size = if !gdi { 32.0 } else if id == "text_gdiplus" { 36.0 } else { 256.0 };
+                let size = f32_of(&s["font"]["size"]).unwrap_or(default_size);
+                let (rgb, _) = obs_color(&s[color]).unwrap_or((0xFFFFFF, 1.0));
                 if let Some(face) = s["font"]["face"].as_str() {
                     self.note(format!("«{name}»: la tipografía {face} no se importa (se usa la del sistema)"));
                 }
                 let lines: Vec<&str> = text.lines().collect();
                 let chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1) as f32;
-                let native = ((chars * size * 0.6).max(64.0), size * 1.3 * lines.len().max(1) as f32);
-                let opacity = self.opacity(source);
-                visual(SourceKind::Text { text, size, rgb }, Some(native), (1.0, 1.0), opacity)
+                let fitted = ((chars * size * 0.6).max(64.0), size * 1.3 * lines.len().max(1) as f32);
+                // GDI+ puede dar al texto una caja de tamaño fijo, y lleva la opacidad en la propia fuente.
+                let boxed = f32_of(&s["extents_cx"])
+                    .zip(f32_of(&s["extents_cy"]))
+                    .filter(|(w, h)| gdi && s["extents"].as_bool() == Some(true) && *w > 0.0 && *h > 0.0);
+                let own_opacity = if gdi { f32_of(&s["opacity"]).unwrap_or(100.0) / 100.0 } else { 1.0 };
+                let opacity = self.opacity(source) * own_opacity.clamp(0.0, 1.0);
+                visual(SourceKind::Text { text, size, rgb }, Some(boxed.unwrap_or(fitted)), (1.0, 1.0), opacity)
             }
             "browser_source" => {
                 let url = s["url"].as_str().unwrap_or("");
@@ -1162,6 +1360,24 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 /// ¿Hay otra instancia de Midulive (la app, no esta orden) en marcha?
+#[cfg(windows)]
+fn app_running() -> bool {
+    let own = std::process::id().to_string();
+    // Una línea por proceso: "midulive.exe","1234","Console",…
+    std::process::Command::new("tasklist")
+        .args(["/FI", "IMAGENAME eq midulive.exe", "/FO", "CSV", "/NH"])
+        .output()
+        .map(|out| {
+            String::from_utf8_lossy(&out.stdout).lines().any(|line| {
+                let mut fields = line.split(',').map(|field| field.trim().trim_matches('"'));
+                let (image, pid) = (fields.next().unwrap_or(""), fields.next().unwrap_or(""));
+                image.eq_ignore_ascii_case("midulive.exe") && pid != own && pid.parse::<u32>().is_ok()
+            })
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
 fn app_running() -> bool {
     let own = std::process::id().to_string();
     std::process::Command::new("pgrep")
@@ -1241,8 +1457,13 @@ mod tests {
     impl Machine for Fake {
         fn displays(&self) -> Vec<ObsDisplay> {
             vec![
-                ObsDisplay { id: 1, uuid: "AAAA-MAIN".into(), pixels: (3456, 2234) },
-                ObsDisplay { id: 7, uuid: "00D24A4D-6E2A-4563-8F8E-C9F8EE692AA8".into(), pixels: (3840, 2160) },
+                ObsDisplay { id: 1, uuid: "AAAA-MAIN".into(), monitor: String::new(), pixels: (3456, 2234) },
+                ObsDisplay {
+                    id: 7,
+                    uuid: "00D24A4D-6E2A-4563-8F8E-C9F8EE692AA8".into(),
+                    monitor: WINDOWS_MONITOR.into(),
+                    pixels: (3840, 2160),
+                },
             ]
         }
         fn microphones(&self) -> Vec<String> {
@@ -1250,6 +1471,18 @@ mod tests {
         }
         fn cameras(&self) -> Vec<String> {
             vec!["0xcam".into()]
+        }
+        fn camera_names(&self) -> Vec<(String, String)> {
+            vec![
+                ("0xcam".into(), "FaceTime".into()),
+                (r"\\?\usb#vid_046d&pid_082d&mi_00#7&38c4&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global".into(), "C920".into()),
+                (r"\\?\root#image#0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global".into(), "Iriun Webcam".into()),
+            ]
+        }
+        fn window(&self, title: &str, app: &str) -> Option<ObsWindow> {
+            let open = [("Partida guardada - Juego", "juego"), ("Documento: notas", "editor")];
+            let found = open[best_window(open.iter().copied(), title, app)?];
+            Some(ObsWindow { id: 4242, title: found.0.into(), pixels: (1600, 900) })
         }
         fn image_size(&self, _: &str) -> Option<(f32, f32)> {
             Some((400.0, 200.0))
@@ -1425,6 +1658,106 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// Como guarda OBS para Windows la segunda pantalla de `Fake`.
+    const WINDOWS_MONITOR: &str = r"\\?\DISPLAY#GSM5B09#5&2c0ab0c5&0&UID4353#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+
+    /// Instalación de OBS para Windows: otros tipos de fuente y rutas escapadas.
+    fn windows_fixture() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("midulive-obs-{}", new_id()));
+        write(&dir, "user.ini", "[Basic]\nProfileDir=Perfil\nSceneCollectionFile=Escenas.json\n");
+        write(
+            &dir,
+            "basic/profiles/Perfil/basic.ini",
+            "\u{feff}[General]\nName=Perfil\n\n[Output]\nMode=Simple\n\n[SimpleOutput]\nFilePath=C:\\\\Users\\\\test\\\\Videos\n\
+             RecFormat2=hybrid_mp4\nVBitrate=10000\nABitrate=160\nStreamEncoder=nvenc\n\n\
+             [Video]\nBaseCX=1920\nBaseCY=1080\nOutputCX=1920\nOutputCY=1080\nFPSType=0\nFPSCommon=60\n",
+        );
+        let boxed = serde_json::json!({"bounds_type": 2, "bounds": {"x": 1920.0, "y": 1080.0}});
+        let collection = serde_json::json!({
+            "current_scene": "Escena",
+            "scene_order": [{"name": "Escena"}],
+            "DesktopAudioDevice1": {"name": "Audio del escritorio", "id": "wasapi_output_capture", "volume": 1.0,
+                                    "settings": {"device_id": "default"}},
+            "AuxAudioDevice1": {"name": "Mic/Aux", "id": "wasapi_input_capture", "volume": 0.8, "settings": {"device_id": "mic-usb"}},
+            "sources": [
+                {"name": "Pantalla", "uuid": "u-screen", "id": "monitor_capture",
+                 "settings": {"monitor_id": WINDOWS_MONITOR, "capture_cursor": false}},
+                {"name": "Juego", "uuid": "u-game", "id": "game_capture",
+                 "settings": {"capture_mode": "window", "window": "Partida guardada - Juego:UnityWndClass:Juego.exe"}},
+                {"name": "Cualquiera", "uuid": "u-any", "id": "game_capture", "settings": {}},
+                {"name": "Notas", "uuid": "u-notes", "id": "window_capture", "settings": {"window": "Documento#3A notas:Notepad:editor.exe"}},
+                {"name": "Cerrada", "uuid": "u-closed", "id": "window_capture", "settings": {"window": "Otra:Clase:cerrada.exe"}},
+                {"name": "Webcam", "uuid": "u-cam", "id": "dshow_input", "settings": {
+                    "video_device_id": "C920:\\\\?\\usb#22vid_046d&pid_082d&mi_00#227&38c4&0&0000#22{65e8773d-8f56-11d0-a3b9-00a0c9223196}\\global",
+                    "res_type": 1, "resolution": "1280x720"}},
+                {"name": "Móvil", "uuid": "u-phone", "id": "dshow_input", "settings": {"video_device_id": "Iriun Webcam:"}},
+                {"name": "Rótulo", "uuid": "u-text", "id": "text_gdiplus_v3", "settings": {
+                    "text": "Hola", "font": {"face": "Arial", "size": 64}, "color": 255, "opacity": 50,
+                    "extents": true, "extents_cx": 400, "extents_cy": 100}},
+                {"name": "Escena", "uuid": "s-1", "id": "scene", "settings": {"items": [
+                    item("Pantalla", "u-screen", boxed),
+                    item("Juego", "u-game", serde_json::json!({})),
+                    item("Cualquiera", "u-any", serde_json::json!({})),
+                    item("Notas", "u-notes", serde_json::json!({})),
+                    item("Cerrada", "u-closed", serde_json::json!({})),
+                    item("Webcam", "u-cam", serde_json::json!({})),
+                    item("Móvil", "u-phone", serde_json::json!({})),
+                    item("Rótulo", "u-text", serde_json::json!({}))
+                ]}}
+            ]
+        });
+        write(&dir, "basic/scenes/Escenas.json", &collection.to_string());
+        dir
+    }
+
+    #[test]
+    fn imports_an_obs_for_windows_setup() {
+        let dir = windows_fixture();
+        let result = import(&dir, &Config::default(), &Fake).unwrap();
+        let c = &result.config;
+        let notes = result.notes.join("\n");
+
+        assert_eq!(c.output.encoder, EncoderKind::H264Hardware, "NVENC es H.264 por hardware");
+        assert_eq!(c.output.record_dir, r"C:\Users\test\Videos", "sin las barras dobladas del .ini");
+        assert_eq!(c.video.fps, 60);
+        assert!(!notes.contains("hybrid_mp4") && !notes.contains("nvenc"), "{notes}");
+
+        // Los canales de audio globales, con los dispositivos de WASAPI.
+        assert_eq!((c.audio.mic_device.as_deref(), c.audio.mic_volume), (Some("mic-usb"), 0.8));
+        assert!(c.audio.system_enabled);
+
+        let sources = &c.scenes[0].sources;
+        let names: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Pantalla", "Juego", "Notas", "Cerrada", "Webcam", "Móvil", "Rótulo"]);
+
+        // La pantalla, por la ruta de su monitor.
+        let uuid = Some("00D24A4D-6E2A-4563-8F8E-C9F8EE692AA8".to_string());
+        assert_eq!(sources[0].kind, SourceKind::Display { display_id: 7, show_cursor: false, uuid });
+        assert_eq!(sources[0].rect(), (0.0, 0.0, 1920.0, 1080.0));
+
+        // Las ventanas, por ejecutable y título: la que está abierta ahora, con su tamaño.
+        assert_eq!(sources[1].kind, SourceKind::Window { window_id: 4242, title: "Partida guardada - Juego".into() });
+        assert_eq!(sources[1].rect(), (0.0, 0.0, 1600.0, 900.0));
+        assert_eq!(sources[2].kind, SourceKind::Window { window_id: 4242, title: "Documento: notas".into() });
+        assert_eq!(sources[3].kind, SourceKind::Window { window_id: 0, title: "Otra".into() });
+
+        // Las cámaras: la misma ruta con otra categoría, o el nombre si es virtual.
+        let SourceKind::Camera { device_id } = &sources[4].kind else { panic!("{:?}", sources[4].kind) };
+        assert!(device_id.starts_with(r"\\?\usb#vid_046d&pid_082d") && device_id.contains("e5323777"), "{device_id}");
+        assert_eq!(sources[4].rect(), (0.0, 0.0, 1280.0, 720.0));
+        let SourceKind::Camera { device_id } = &sources[5].kind else { panic!("{:?}", sources[5].kind) };
+        assert!(device_id.starts_with(r"\\?\root#image"), "{device_id}");
+
+        assert_eq!(sources[6].kind, SourceKind::Text { text: "Hola".into(), size: 64.0, rgb: 0xFF0000 });
+        assert_eq!((sources[6].opacity, sources[6].rect()), (0.5, (0.0, 0.0, 400.0, 100.0)));
+
+        for expected in ["Cualquiera", "cerrada.exe", "captura de juego pasa a ser", "Arial"] {
+            assert!(notes.contains(expected), "falta «{expected}» en las notas:\n{notes}");
+        }
+        assert!(!notes.contains("Webcam") && !notes.contains("Móvil") && !notes.contains("«Pantalla»"), "{notes}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     #[test]
     fn keeps_existing_keys_and_adds_new_destinations() {
         let dir = fixture();
@@ -1476,5 +1809,38 @@ mod tests {
         assert_eq!(capture_fit((3840.0, 2160.0), (1920.0, 1080.0)), 0.5);
         let ini = Ini::parse("\u{feff}[A]\nk = v\n;c\n[B]\nn=2\nempty=\n");
         assert_eq!((ini.get("A", "k"), ini.num("B", "n"), ini.get("B", "empty")), (Some("v"), Some(2.0), None));
+    }
+
+    #[test]
+    fn parses_what_obs_for_windows_saves() {
+        assert_eq!(unescape(r"C:\\Users\\new\\x"), r"C:\Users\new\x");
+        assert_eq!(unescape(r"a\nb\tc\"), "a\nb\\tc\\");
+        assert_eq!(obs_window("Juego#3A nivel #221:Clase:juego.exe"), ("Juego: nivel #1".into(), "juego.exe".into()));
+        assert_eq!(obs_window(""), (String::new(), String::new()));
+        assert_eq!(obs_device(r"Cam#3A HD:\\?\usb#22vid#22{x}\global"), ("Cam: HD".into(), r"\\?\usb#vid#{x}\global".into()));
+
+        for (id, kind) in [
+            ("nvenc", Some(EncoderKind::H264Hardware)),
+            ("obs_nvenc_hevc_tex", Some(EncoderKind::HevcHardware)),
+            ("h264_texture_amf", Some(EncoderKind::H264Hardware)),
+            ("obs_qsv11_v2", Some(EncoderKind::H264Hardware)),
+            ("obs_x264", Some(EncoderKind::H264Software)),
+            ("obs_nvenc_av1_tex", None),
+        ] {
+            assert_eq!(encoder_kind(id), kind, "{id}");
+        }
+
+        // La ventana: mismo ejecutable y título; si el título cambió, otra del mismo ejecutable.
+        let open = [("Uno", "editor"), ("Dos", "Juego"), ("Tres", "juego")];
+        let pick = |title, app| best_window(open.iter().copied(), title, app);
+        assert_eq!(pick("Tres", "juego.exe"), Some(2));
+        assert_eq!(pick("Ya no se llama así", "JUEGO.EXE"), Some(1));
+        assert_eq!(pick("Uno", ""), Some(0));
+        assert_eq!((pick("Uno", "otro.exe"), pick("Nada", "")), (None, None));
+
+        let cameras = [(r"\\?\USB#VID_1#{aaa}\global".to_string(), "Cam".to_string()), ("virtual".into(), "OBS Virtual Camera".into())];
+        assert_eq!(match_camera(&cameras, "Renombrada", r"\\?\usb#vid_1#{bbb}\global").as_deref(), Some(r"\\?\USB#VID_1#{aaa}\global"));
+        assert_eq!(match_camera(&cameras, "OBS Virtual Camera", "").as_deref(), Some("virtual"));
+        assert_eq!(match_camera(&cameras, "Otra", r"\\?\usb#vid_2#{bbb}\global"), None);
     }
 }
