@@ -4,6 +4,8 @@
 //! Midulive: alternativa nativa a OBS para macOS. Todo el código `unsafe` (FFI con
 //! los frameworks del sistema) vive en `crates/platform`, tras APIs seguras.
 #![forbid(unsafe_code)]
+// En Windows, sin ventana de consola al abrirla (ver `attach_parent_console`).
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 // Mientras el motor de Windows esté a medias, parte del código común no tiene quien lo use allí.
 #![cfg_attr(windows, allow(dead_code))]
@@ -40,6 +42,11 @@ fn main() {
     if std::env::var_os("Malloc").is_none() {
         relaunch_with_env("Malloc", "1");
     }
+    let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    if args.iter().any(|a| a == "--import-obs" || a == "--selftest") {
+        platform::process::attach_parent_console();
+    }
     logging::init();
     #[cfg(target_os = "macos")]
     log::info!(
@@ -55,7 +62,6 @@ fn main() {
         platform::process::os_version().unwrap_or_default(),
         platform::process::cpu_brand().unwrap_or_default(),
     );
-    let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == update::FINISH_FLAG) {
         let code = update::finish(&args);
         logging::flush();

@@ -238,3 +238,17 @@ mod tests {
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(7));
     }
 }
+
+/// La app no abre consola propia (subsistema «windows»): las órdenes de línea
+/// (`--import-obs`, `--selftest`) escriben en la de quien las lanzó. Si la
+/// salida ya va a un archivo o una tubería, se deja como está.
+pub fn attach_parent_console() {
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE};
+    // SAFETY: consultas sin punteros; si no hay consola de la que colgarse, falla sin más.
+    unsafe {
+        let redirected = GetStdHandle(STD_OUTPUT_HANDLE).is_ok_and(|handle| !handle.is_invalid() && !handle.0.is_null());
+        if !redirected {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}

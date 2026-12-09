@@ -6,7 +6,7 @@
 2. Add sources with **+** in the Sources panel. Drag them in the preview to move and resize (they snap to edges and center; hold `Shift` to resize freely).
 3. Hold **Start Streaming** until it fills up (or press `⇧⌘S`). Stopping works the same way.
 
-macOS asks for camera, microphone and screen recording permission the first time each one is used.
+macOS asks for camera, microphone and screen recording permission the first time each one is used. Windows doesn't ask, unless camera or microphone access is turned off in **Settings → Privacy & security**.
 
 ## Shortcuts
 
@@ -20,6 +20,8 @@ macOS asks for camera, microphone and screen recording permission the first time
 | `⌘C` / `⌘V` | Copy / paste a scene or source |
 | Arrows | Nudge the selected source |
 | `⌘+` / `⌘-` | Chat text size |
+
+On Windows, `⌘` is `Ctrl`.
 
 ## Destinations
 
@@ -85,9 +87,17 @@ With Midulive closed:
 /Applications/Midulive.app/Contents/MacOS/midulive --import-obs             # import
 ```
 
+On Windows, from PowerShell in the folder where you unzipped Midulive (`| Out-Host` makes PowerShell wait until it finishes):
+
+```powershell
+.\Midulive.exe --import-obs --dry-run | Out-Host   # preview
+.\Midulive.exe --import-obs | Out-Host             # import
+```
+
 Imports the active OBS profile and scene collection: canvas, encoder, bitrates, recording folder, stream service, Aitum Multistream outputs, microphone and the main canvas's scenes and sources. Your previous settings are backed up first, and a report lists anything without an equivalent. `--obs-dir <folder>` reads another OBS installation.
 
 ## Files
 
 - Settings: `~/Library/Application Support/Midulive/config.json` (permissions `600`: it holds your stream keys).
 - Log: `~/Library/Logs/Midulive/midulive.log`.
+- On Windows: settings in `%APPDATA%\Midulive\config.json` and the log in `%LOCALAPPDATA%\Midulive\Logs\midulive.log`.

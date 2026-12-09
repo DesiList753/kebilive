@@ -2,6 +2,8 @@
 """Genera resources/AppIcon.icns: una antena de emisión en pixel-art sobre el mismo
 cuadrado oscuro redondeado que los iconos de midterm y Mini.
 
+Genera también resources/windows/AppIcon.ico, el icono del .exe de Windows.
+
 Requiere Pillow e `iconutil` (macOS).  Uso: ./scripts/make-icon.py [preview.png]
 """
 import subprocess
@@ -65,6 +67,10 @@ def main() -> None:
     if len(sys.argv) > 1:  # vista previa: ./scripts/make-icon.py preview.png
         master.save(sys.argv[1])
         return
+    # Windows: un .ico con los tamaños que usa el Explorador (lo incrusta build.rs en el .exe).
+    ico = root / "resources" / "windows" / "AppIcon.ico"
+    master.save(ico, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)])
+    print(f"Listo: {ico}")
     with tempfile.TemporaryDirectory() as tmp:
         iconset = Path(tmp) / "AppIcon.iconset"
         iconset.mkdir()

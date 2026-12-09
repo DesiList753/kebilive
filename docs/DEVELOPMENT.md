@@ -6,12 +6,23 @@ Requires macOS 14 or later and stable Rust.
 cargo run --release          # run
 cargo test                   # tests, including UI tests in a headless window (run them in debug)
 ./scripts/bundle.sh          # build dist/Midulive.app, sign it and install it in /Applications
-./scripts/make-icon.py       # regenerate the pixel-art icon (resources/AppIcon.icns)
+./scripts/make-icon.py       # regenerate the pixel-art icon (resources/AppIcon.icns and the Windows .ico)
 ./scripts/licenses.sh        # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
 ./scripts/release.sh 0.2.0   # publish a release (see below)
 ```
 
 `bundle.sh` signs with the **Developer ID Application** certificate in your keychain, or else the first code-signing identity (or `MIDULIVE_SIGN_IDENTITY`), so macOS keeps camera, mic and screen permissions between builds. If Midulive is open, the new build is installed as soon as you quit it.
+
+### Windows
+
+Requires Windows 10 (version 2004 or later) or Windows 11 on x64, stable Rust with the MSVC toolchain (Visual Studio Build Tools with the C++ workload and the Windows SDK) and, for browser sources, the WebView2 Runtime (included in Windows 11). The same `cargo run --release` and `cargo test` work; the scripts run from Git Bash:
+
+```sh
+cargo test -p midulive-platform-windows   # tests of the Windows layer (capture, encoders, WebView2…)
+./scripts/package-windows.sh              # dist/Midulive-X.Y.Z-windows-x64.zip and its SHA-256
+```
+
+`MIDULIVE_TEST_VIDEO=<file>` makes the platform tests also decode that video file. The `.exe` is a GUI program: `--selftest` and `--import-obs` print to the console they were started from (in PowerShell, add `| Out-Host` so it waits for them).
 
 ## Platform credentials
 
@@ -132,9 +143,13 @@ src/
   ui/                  GPUI interface
 vendor/gpui-pre/       GPUI 0.3.12 with performance patches (see its MIDULIVE.md)
 crates/platform/       safe wrappers over macOS frameworks: all `unsafe` FFI lives here
+crates/platform-windows/  the same for Windows: Windows.Graphics.Capture, Direct3D 11, Media Foundation,
+                       WASAPI, DirectWrite and WebView2
+src/engine/windows/    Windows versions of the engine modules that talk to the system (compositor,
+                       devices, encoder, browser…), swapped in at compile time with `#[path]`
 ```
 
-The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (C calls, Objective-C methods `objc2` doesn't cover yet, delegates, `CVPixelBuffer` memory) lives in `crates/platform`, with a `SAFETY` comment on every block (`cargo clippy -p midulive-platform -- -W clippy::undocumented_unsafe_blocks`).
+The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (C calls, Objective-C methods `objc2` doesn't cover yet, delegates, `CVPixelBuffer` memory) lives in `crates/platform`, with a `SAFETY` comment on every block (`cargo clippy -p midulive-platform -- -W clippy::undocumented_unsafe_blocks`). On Windows the same goes for `crates/platform-windows`, which the app uses under the name `platform`.
 
 ## Translations
 

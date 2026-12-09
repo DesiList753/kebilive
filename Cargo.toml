@@ -44,6 +44,10 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 platform-windows = { package = "midulive-platform-windows", path = "crates/platform-windows" }
 rustix = { version = "1", features = ["event", "net"] }
 
+# Icono y versión del .exe de Windows (GPUI ya la usa para su manifiesto en todos los sistemas).
+[build-dependencies]
+embed-resource = "3.0"
+
 [workspace]
 members = ["crates/platform", "crates/platform-windows"]
 exclude = ["vendor"]
