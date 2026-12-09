@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, ID3DBlob,
 };
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::core::{Interface, PCSTR};
 
@@ -480,8 +480,8 @@ impl Renderer {
 
     fn create(device: &Arc<Device>) -> windows::core::Result<Self> {
         let d3d = &device.device;
-        let vertex_code = compile(c"vertex", c"vs_5_0")?;
-        let pixel_code = compile(c"pixel", c"ps_5_0")?;
+        let vertex_code = compile(SHADERS, c"vertex", c"vs_5_0")?;
+        let pixel_code = compile(SHADERS, c"pixel", c"ps_5_0")?;
         let (mut vertex, mut pixel, mut sampler, mut blend, mut raster, mut uniforms) = (None, None, None, None, None, None);
         let sampler_desc = D3D11_SAMPLER_DESC {
             Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
@@ -612,14 +612,147 @@ impl Renderer {
     }
 }
 
-fn compile(entry: &std::ffi::CStr, profile: &std::ffi::CStr) -> windows::core::Result<ID3DBlob> {
+/// Convierte en la GPU imágenes B-G-R de 24 bits por píxel (las que dan
+/// cámaras virtuales como Iriun) a texturas BGRA. Media Foundation lo hace en
+/// la CPU, y en 4K eso es medio núcleo.
+pub(crate) struct Bgr24 {
+    device: Arc<Device>,
+    vertex: ID3D11VertexShader,
+    pixel: ID3D11PixelShader,
+    /// Textura dinámica de un byte por texel (tres por píxel) a la que se suben
+    /// las filas, con su vista y su tamaño en píxeles.
+    upload: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, u32, u32)>,
+}
+
+// SAFETY: como `Texture`: objetos de Direct3D 11 usados sólo a través del
+// contexto con protección multihilo.
+unsafe impl Send for Bgr24 {}
+
+impl Bgr24 {
+    /// Ancho máximo en píxeles: tres texels por píxel en una textura de 16384.
+    pub(crate) const MAX_WIDTH: u32 = 16384 / 3;
+
+    pub(crate) fn new(device: &Arc<Device>) -> Option<Self> {
+        let vertex_code = compile(BGR24_SHADERS, c"cover", c"vs_5_0").ok()?;
+        let pixel_code = compile(BGR24_SHADERS, c"unpack", c"ps_5_0").ok()?;
+        let (mut vertex, mut pixel) = (None, None);
+        // SAFETY: el código compilado vive durante las llamadas y los punteros
+        // de salida apuntan a `Option` locales.
+        unsafe {
+            device.device.CreateVertexShader(blob_bytes(&vertex_code), None, Some(&mut vertex)).ok()?;
+            device.device.CreatePixelShader(blob_bytes(&pixel_code), None, Some(&mut pixel)).ok()?;
+        }
+        Some(Self { device: device.clone(), vertex: vertex?, pixel: pixel?, upload: None })
+    }
+
+    /// Sube `target.height()` filas de `target.width()`·3 bytes, la de arriba
+    /// en `top` y cada una `pitch` bytes después de la anterior (negativo si van
+    /// de abajo arriba), y las dibuja en `target`, que debe admitir dibujo.
+    /// `false` si no se pudo.
+    ///
+    /// # Safety
+    /// Cada fila `top + y·pitch` debe tener `target.width()`·3 bytes legibles.
+    pub(crate) unsafe fn convert(&mut self, top: *const u8, pitch: isize, target: &Texture) -> bool {
+        let (width, height) = (target.width, target.height);
+        let Some(render) = target.target.clone() else { return false };
+        if width > Self::MAX_WIDTH {
+            return false;
+        }
+        if self.upload.as_ref().is_none_or(|u| (u.2, u.3) != (width, height)) {
+            self.upload = self.create_upload(width, height);
+        }
+        let Some((upload, view, ..)) = &self.upload else { return false };
+        let row = width as usize * 3;
+        let context = &self.device.context;
+        // SAFETY: mientras está mapeada, `pData` apunta a `height` filas de
+        // `RowPitch` bytes (≥ `row`, comprobado) que nadie más usa; las filas
+        // de origen las garantiza quien llama. El resto son llamadas sobre
+        // objetos de `self.device` con datos que viven durante cada una.
+        unsafe {
+            // Se copia sin reservar el contexto: el compositor puede seguir
+            // dibujando mientras tanto, porque esta textura no la usa nadie más.
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            if context.Map(upload, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped)).is_err() {
+                return false;
+            }
+            let to_pitch = mapped.RowPitch as usize;
+            let fits = !mapped.pData.is_null() && to_pitch >= row;
+            if fits {
+                for y in 0..height as usize {
+                    let to = mapped.pData.cast::<u8>().add(y * to_pitch);
+                    std::ptr::copy_nonoverlapping(top.offset(y as isize * pitch), to, row);
+                }
+            }
+            context.Unmap(upload, 0);
+            if !fits {
+                return false;
+            }
+            let viewport = D3D11_VIEWPORT { Width: width as f32, Height: height as f32, MaxDepth: 1.0, ..Default::default() };
+            let _reserved = self.device.lock();
+            context.OMSetRenderTargets(Some(&[Some(render)]), None);
+            context.RSSetViewports(Some(&[viewport]));
+            context.RSSetState(None);
+            context.OMSetBlendState(None, None, u32::MAX);
+            context.IASetInputLayout(None);
+            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            context.VSSetShader(&self.vertex, None);
+            context.PSSetShader(&self.pixel, None);
+            context.PSSetShaderResources(0, Some(&[Some(view.clone())]));
+            context.Draw(3, 0);
+            context.PSSetShaderResources(0, Some(&[None]));
+            context.OMSetRenderTargets(None, None);
+            context.Flush();
+        }
+        true
+    }
+
+    fn create_upload(&self, width: u32, height: u32) -> Option<(ID3D11Texture2D, ID3D11ShaderResourceView, u32, u32)> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Format: DXGI_FORMAT_R8_UNORM,
+            ..bgra_desc(
+                width * 3,
+                height,
+                D3D11_USAGE_DYNAMIC,
+                D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                D3D11_CPU_ACCESS_WRITE.0 as u32,
+            )
+        };
+        let (mut texture, mut view) = (None, None);
+        // SAFETY: `desc` describe una textura válida y los punteros de salida
+        // apuntan a `Option` locales.
+        unsafe {
+            self.device.device.CreateTexture2D(&desc, None, Some(&mut texture)).ok()?;
+            self.device.device.CreateShaderResourceView(texture.as_ref()?, None, Some(&mut view)).ok()?;
+        }
+        Some((texture?, view?, width, height))
+    }
+}
+
+const BGR24_SHADERS: &str = r"
+// Un triángulo que cubre el destino entero.
+float4 cover(uint id : SV_VertexID) : SV_Position {
+    float2 corner = float2((id << 1) & 2, id & 2);
+    return float4(corner * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+// Tres texels por píxel, en el orden de memoria: azul, verde, rojo.
+Texture2D<float> packed : register(t0);
+float4 unpack(float4 position : SV_Position) : SV_Target {
+    int3 at = int3(int(position.x) * 3, int(position.y), 0);
+    float b = packed.Load(at);
+    float g = packed.Load(at + int3(1, 0, 0));
+    float r = packed.Load(at + int3(2, 0, 0));
+    return float4(r, g, b, 1.0);
+}
+";
+
+fn compile(source: &str, entry: &std::ffi::CStr, profile: &std::ffi::CStr) -> windows::core::Result<ID3DBlob> {
     let (mut code, mut errors) = (None, None);
     // SAFETY: el código fuente y los nombres viven durante la llamada y los
     // punteros de salida apuntan a `Option` locales.
     let result = unsafe {
         D3DCompile(
-            SHADERS.as_ptr().cast(),
-            SHADERS.len(),
+            source.as_ptr().cast(),
+            source.len(),
             None,
             None,
             None,
@@ -766,5 +899,32 @@ mod tests {
             let value = pixels[(16 * 32 + x) * 4];
             assert!((100..=155).contains(&value), "x={x}: {value}");
         }
+    }
+
+    #[test]
+    fn converts_bgr24_rows_on_the_gpu() {
+        let Some(device) = Device::shared() else { return };
+        let mut bgr24 = Bgr24::new(&device).expect("conversor");
+        // 3×2 píxeles B-G-R con filas de 12 bytes (relleno hasta múltiplo de 4).
+        let top = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0];
+        let bottom = [11u8, 12, 13, 14, 15, 16, 17, 18, 19, 0, 0, 0];
+        let expected = [1u8, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 11, 12, 13, 255, 14, 15, 16, 255, 17, 18, 19, 255];
+        let target = Texture::new(&device, 3, 2, true).unwrap();
+
+        let top_down = [top, bottom].concat();
+        // SAFETY: dos filas de 12 bytes desde el principio.
+        assert!(unsafe { bgr24.convert(top_down.as_ptr(), 12, &target) });
+        assert_eq!(target.read_bgra().unwrap(), expected);
+
+        // De abajo arriba (como RGB24 en memoria): la fila de arriba es la última.
+        let bottom_up = [bottom, top].concat();
+        // SAFETY: la fila de arriba empieza en el byte 12 y la siguiente, 12 antes.
+        assert!(unsafe { bgr24.convert(bottom_up.as_ptr().add(12), -12, &target) });
+        assert_eq!(target.read_bgra().unwrap(), expected);
+
+        // Sin poder dibujar en el destino, no hace nada.
+        let plain = Texture::new(&device, 3, 2, false).unwrap();
+        // SAFETY: como arriba.
+        assert!(!unsafe { bgr24.convert(top_down.as_ptr(), 12, &plain) });
     }
 }

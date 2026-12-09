@@ -343,7 +343,7 @@ impl Reader {
 
 /// Copia a `texture` el fotograma de `sample` si está en una textura BGRA de
 /// la GPU. `false` si está en memoria o en otro formato.
-unsafe fn copy_from_gpu(sample: &IMFSample, texture: &Texture) -> bool {
+pub(crate) unsafe fn copy_from_gpu(sample: &IMFSample, texture: &Texture) -> bool {
     // SAFETY: interfaces válidas de la muestra; `GetResource` escribe una
     // interfaz del tipo pedido en `source`.
     unsafe {
