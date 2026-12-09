@@ -19,6 +19,7 @@ use windows::core::{Interface, PCSTR};
 pub struct Device {
     pub(crate) device: ID3D11Device,
     pub(crate) context: ID3D11DeviceContext,
+    multithread: ID3D11Multithread,
     name: String,
     vendor_id: u32,
 }
@@ -64,13 +65,14 @@ impl Device {
         let (Some(device), Some(context)) = (device, context) else {
             return Err(windows::core::Error::empty());
         };
+        let multithread = context.cast::<ID3D11Multithread>()?;
         // SAFETY: interfaz válida recién creada.
-        let _ = unsafe { context.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true) };
+        let _ = unsafe { multithread.SetMultithreadProtected(true) };
         // SAFETY: interfaces válidas; `GetDesc` devuelve la estructura por valor.
         let desc = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()? };
         let len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
         let name = String::from_utf16_lossy(&desc.Description[..len]);
-        Ok(Self { device, context, name, vendor_id: desc.VendorId })
+        Ok(Self { device, context, multithread, name, vendor_id: desc.VendorId })
     }
 
     /// Nombre comercial de la GPU.
@@ -81,6 +83,25 @@ impl Device {
     /// Fabricante según PCI (0x10de NVIDIA, 0x1002 AMD, 0x8086 Intel).
     pub fn vendor_id(&self) -> u32 {
         self.vendor_id
+    }
+
+    /// Reserva el contexto para este hilo hasta que se suelte lo devuelto. La
+    /// protección multihilo sólo serializa cada llamada: quien deja estado en
+    /// el contexto y luego dibuja (o convierte vídeo) necesita la secuencia entera.
+    pub(crate) fn lock(&self) -> ContextLock<'_> {
+        // SAFETY: interfaz válida; cada `Enter` se empareja con el `Leave` de `Drop`.
+        unsafe { self.multithread.Enter() };
+        ContextLock(self)
+    }
+}
+
+/// El contexto reservado para este hilo (ver `Device::lock`).
+pub(crate) struct ContextLock<'a>(&'a Device);
+
+impl Drop for ContextLock<'_> {
+    fn drop(&mut self) {
+        // SAFETY: empareja el `Enter` de `Device::lock`, en este mismo hilo.
+        unsafe { self.0.multithread.Leave() };
     }
 }
 
@@ -394,6 +415,7 @@ impl Renderer {
             ..Default::default()
         };
         let (w, h) = (width as f32, height as f32);
+        let _reserved = self.device.lock();
         // SAFETY: todos los objetos pertenecen a `self.device`; los datos que se
         // pasan por puntero (`Uniforms`, vistas, estados) viven durante cada
         // llamada, y el búfer de constantes mide exactamente `Uniforms`.

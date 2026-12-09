@@ -875,7 +875,9 @@ mod tests {
         let (_, avg_high) = encode_noise(256);
         // 96 kbps ≈ 256 bytes/paquete; 256 kbps ≈ 683 bytes/paquete.
         assert!((180..330).contains(&avg_low), "96 kbps → {avg_low} bytes");
-        assert!((520..800).contains(&avg_high), "256 kbps → {avg_high} bytes");
+        // El codificador de Windows llega a 192 kbps (≈ 512 bytes/paquete).
+        let floor = if cfg!(windows) { 440 } else { 520 };
+        assert!((floor..800).contains(&avg_high), "256 kbps → {avg_high} bytes");
     }
 
     #[test]
