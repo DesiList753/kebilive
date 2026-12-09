@@ -242,13 +242,13 @@ impl Drop for CaptureSession {
 }
 
 /// Los objetos de una captura en marcha.
-struct Running {
+pub(crate) struct Running {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
 }
 
 impl Running {
-    fn close(self) {
+    pub(crate) fn close(self) {
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }
@@ -282,12 +282,24 @@ fn run(
             Target::Window(id) => interop.CreateForWindow(HWND(id as usize as *mut _))?,
         }
     };
+    run_item(device, &item, cursor, wanted, on_frame, closed)
+}
+
+/// Captura `item` (una pantalla, una ventana o un visual de composición).
+pub(crate) fn run_item(
+    device: &Arc<Device>,
+    item: &GraphicsCaptureItem,
+    cursor: bool,
+    wanted: Arc<dyn Fn() -> bool + Send + Sync>,
+    on_frame: Arc<dyn Fn(Arc<Texture>) + Send + Sync>,
+    closed: Arc<AtomicBool>,
+) -> windows::core::Result<Running> {
     let dxgi: IDXGIDevice = device.device.cast()?;
     // SAFETY: `dxgi` es un dispositivo válido.
     let d3d: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?;
     let size = item.Size()?;
     let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size)?;
-    let session = pool.CreateCaptureSession(&item)?;
+    let session = pool.CreateCaptureSession(item)?;
     // Versiones antiguas de Windows 10 no dejan elegirlo: se sigue con lo que haya.
     let _ = session.SetIsCursorCaptureEnabled(cursor);
     let _ = session.SetIsBorderRequired(false);
