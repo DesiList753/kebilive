@@ -3,14 +3,17 @@
 //! Expone lo mismo que el compositor de Metal (`engine/compositor.rs`) para que
 //! el bucle de render (`engine/core.rs`) sea el mismo en los dos sistemas.
 //!
-//! Hecho: capturas (pantallas y ventanas), imágenes y colores, con recorte,
-//! opacidad y transiciones. Pendiente: textos, cuentas atrás, chat y alertas
-//! (DirectWrite), máscaras, bordes y sombras, y quitar el fondo.
+//! Hecho: capturas (pantallas y ventanas), imágenes, colores, textos y cuentas
+//! atrás, con recorte, opacidad y transiciones. Pendiente: chat y alertas
+//! de Twitch, máscaras, bordes y sombras, y quitar el fondo.
 
-use crate::config::{ChatHighlight, ChatMessage, Countdown, Scene, SourceKind, TwitchAlert, contain};
+use crate::config::{
+    ChatHighlight, ChatMessage, Countdown, CountdownFont, CountdownStyle, CountdownWeight, Scene, SourceKind, TwitchAlert, contain,
+};
 use crate::engine::gpu::Renderer;
 use crate::engine::sys::PixelBuffer;
 use platform::d3d::{Device, Draw, Texture};
+use platform::text;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -84,6 +87,8 @@ pub struct Compositor {
     canvas: (u32, u32),
     /// Imágenes de archivo ya cargadas, por ruta (`None`: no se pudo leer).
     images: HashMap<String, Option<Arc<Texture>>>,
+    /// Texto ya dibujado de cada fuente, con la descripción de lo que se dibujó.
+    texts: HashMap<u64, (String, Option<Arc<Texture>>)>,
     /// Tamaño nativo de cada fuente (según el último frame o recurso cargado).
     pub native_sizes: HashMap<u64, (f32, f32)>,
     sizes_changed: bool,
@@ -97,6 +102,7 @@ impl Compositor {
             gpu,
             canvas: (1920, 1080),
             images: HashMap::new(),
+            texts: HashMap::new(),
             native_sizes: HashMap::new(),
             sizes_changed: false,
             chat_rect: None,
@@ -126,6 +132,7 @@ impl Compositor {
     pub fn retain_sources(&mut self, keep: &HashMap<u64, bool>, _chat: Option<Arc<ChatHighlight>>) {
         let before = self.native_sizes.len();
         self.native_sizes.retain(|id, _| keep.contains_key(id));
+        self.texts.retain(|id, _| keep.contains_key(id));
         self.sizes_changed |= self.native_sizes.len() != before;
     }
 
@@ -154,11 +161,27 @@ impl Compositor {
         loaded
     }
 
+    /// El texto de la fuente `id` como textura. Sólo se vuelve a dibujar
+    /// cuando cambia `key`, que describe todo lo que se ve.
+    fn text_texture(&mut self, id: u64, key: String, draw: impl FnOnce() -> Option<text::Bitmap>) -> Option<Arc<Texture>> {
+        if let Some((known, texture)) = self.texts.get(&id)
+            && *known == key
+        {
+            return texture.clone();
+        }
+        let device = self.gpu.renderer.device();
+        let texture = draw()
+            .and_then(|bitmap| Texture::from_bgra(device, bitmap.width, bitmap.height, &bitmap.bgra, bitmap.width as usize * 4))
+            .map(Arc::new);
+        self.texts.insert(id, (key, texture.clone()));
+        texture
+    }
+
     /// Resuelve la escena en una lista de capas (no renderiza aún).
     pub fn compose_at(
         &mut self,
         scene: &Scene,
-        _now_ms: u64,
+        now_ms: u64,
         mut frame_for: impl FnMut(usize) -> Option<SourceFrame>,
     ) -> Vec<Layer> {
         self.chat_rect = None;
@@ -187,7 +210,17 @@ impl Compositor {
                 | SourceKind::Camera { .. }
                 | SourceKind::Video { .. }
                 | SourceKind::Browser(_) => frame_for(index).and_then(|s| self.texture_of(&s.frame)),
-                // Pendiente: lo que se dibuja con texto.
+                SourceKind::Text { text, size, rgb } => {
+                    let key = format!("{size} {rgb} {text}");
+                    self.text_texture(source.id, key, || text::render(text, &text_style(*size, *rgb), None))
+                }
+                SourceKind::Countdown(countdown) => {
+                    let shown = countdown.display_text(now_ms);
+                    let key = format!("{:?} {shown}", countdown.style);
+                    let (style, background) = countdown_style(&countdown.style);
+                    self.text_texture(source.id, key, || text::render(&shown, &style, background.as_ref()))
+                }
+                // Pendiente: chat y alertas.
                 _ => None,
             };
             let Some(texture) = texture else { continue };
@@ -387,9 +420,50 @@ pub fn image_size(path: &str) -> Option<(f32, f32)> {
     Some((width as f32, height as f32))
 }
 
-/// Tamaño de la caja de una cuenta atrás, en píxeles de lienzo. Pendiente.
-pub fn countdown_size(_countdown: &Countdown) -> Option<(f32, f32)> {
-    None
+/// Letra de las fuentes «Texto»: la del sistema, en negrita.
+fn text_style(size: f32, rgb: u32) -> text::Style {
+    text::Style { size, rgb, family: text::Family::System, weight: 700, tabular: false }
+}
+
+/// Letra de la cuenta atrás (siempre con cifras de ancho fijo) y su caja de fondo.
+fn countdown_style(style: &CountdownStyle) -> (text::Style, Option<text::Background>) {
+    let letter = text::Style {
+        size: style.size,
+        rgb: style.rgb,
+        family: match style.font {
+            CountdownFont::System => text::Family::System,
+            CountdownFont::Rounded => text::Family::Rounded,
+            CountdownFont::Serif => text::Family::Serif,
+            CountdownFont::Mono => text::Family::Mono,
+        },
+        weight: match style.weight {
+            CountdownWeight::Regular => 400,
+            CountdownWeight::Semibold => 600,
+            CountdownWeight::Bold => 700,
+            CountdownWeight::Black => 900,
+        },
+        tabular: true,
+    };
+    let background = style.background.then(|| text::Background {
+        rgb: style.bg_rgb,
+        opacity: style.bg_opacity,
+        radius: style.bg_radius,
+        padding: style.bg_padding,
+    });
+    (letter, background)
+}
+
+/// Tamaño de la caja de una cuenta atrás: el de su texto más ancho (duración
+/// completa o texto final), en píxeles de lienzo.
+pub fn countdown_size(countdown: &Countdown) -> Option<(f32, f32)> {
+    let (style, background) = countdown_style(&countdown.style);
+    let padding = background.map_or(0.0, |b| b.padding.clamp(0.0, 1000.0).round() * 2.0);
+    countdown
+        .layout_texts()
+        .iter()
+        .filter_map(|shown| text::measure(shown, &style))
+        .map(|(w, h)| (w + padding, h + padding))
+        .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
 }
 
 #[cfg(test)]

@@ -23,3 +23,4 @@ pub mod fs;
 pub mod input;
 pub mod mf;
 pub mod process;
+pub mod text;
