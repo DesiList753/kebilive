@@ -4,15 +4,15 @@
 //! el bucle de render (`engine/core.rs`) sea el mismo en los dos sistemas.
 //!
 //! Hecho: capturas (pantallas y ventanas), imágenes, colores, textos y cuentas
-//! atrás, chat y alertas de Twitch, con recorte, opacidad y transiciones.
-//! Pendiente: máscaras, bordes y sombras, y quitar el fondo.
+//! atrás, chat y alertas de Twitch, con recorte, opacidad, máscaras, bordes,
+//! sombras y transiciones. Pendiente: quitar el fondo.
 
 mod cards;
 mod chat_feed;
 mod twitch_alerts;
 
 use crate::config::{
-    ChatHighlight, ChatMessage, ChatOverlayStyle, Countdown, CountdownFont, CountdownStyle, CountdownWeight, Scene, SourceKind,
+    ChatHighlight, ChatMessage, ChatOverlayStyle, Countdown, CountdownFont, CountdownStyle, CountdownWeight, Mask, Scene, SourceKind,
     TwitchAlert, TwitchAlertStyle, contain,
 };
 use crate::engine::gpu::Renderer;
@@ -57,6 +57,43 @@ pub struct Layer {
     opacity: f32,
     /// Parte del contenido que se dibuja (u0, v0, u1, v1).
     region: [f32; 4],
+    fx: LayerFx,
+}
+
+/// Forma a la que se recorta una capa (px de lienzo), centrada en ella.
+#[derive(Clone, Copy)]
+struct Shape {
+    w: f32,
+    h: f32,
+    radius: f32,
+    border: f32,
+    border_rgb: u32,
+}
+
+#[derive(Clone, Copy, Default)]
+struct LayerFx {
+    /// Recorta a esta forma (y dibuja su borde).
+    shape: Option<Shape>,
+    /// Capa de sombra: desenfoque (px de lienzo) y opacidad. Usa `shape` como forma.
+    shadow: Option<(f32, f32)>,
+}
+
+impl Layer {
+    /// Sombra suave de `shape` bajo el rectángulo `rect` (x, y, ancho, alto):
+    /// una capa algo mayor, para que quepa el desenfoque, y un poco más abajo.
+    fn shadow(rect: (f32, f32, f32, f32), shape: Shape, blur: f32, alpha: f32, opacity: f32) -> Self {
+        let (x, y, w, h) = rect;
+        Self {
+            content: Content::Color(0),
+            x: x - blur * 1.5,
+            y: y - blur * 1.5 + blur * 0.45,
+            w: w + blur * 3.0,
+            h: h + blur * 3.0,
+            opacity,
+            region: FULL_REGION,
+            fx: LayerFx { shape: Some(shape), shadow: Some((blur, alpha)) },
+        }
+    }
 }
 
 /// A dónde va lo que se compone: la salida del programa (lo que recibe el
@@ -280,7 +317,12 @@ impl Compositor {
         }
         // Sólo se desplaza: cambiar el tamaño del texto en cada fotograma lo hace temblar.
         let y = y + pose.drop * (h * 0.4).clamp(16.0, 64.0);
-        layers.push(Layer { content: Content::Texture(texture), x, y, w, h, opacity: source.opacity * pose.opacity, region: FULL_REGION });
+        let opacity = source.opacity * pose.opacity;
+        // Sombra suave con la forma de la tarjeta, para que se lea sobre lo que tape.
+        let size = style.size.clamp(8.0, 400.0) * fit;
+        let shape = Shape { w, h, radius: size * cards::CHAT_RADIUS, border: 0.0, border_rgb: 0 };
+        layers.push(Layer::shadow((x, y, w, h), shape, (size * 0.6).clamp(6.0, 48.0), 0.45, opacity));
+        layers.push(Layer { content: Content::Texture(texture), x, y, w, h, opacity, region: FULL_REGION, fx: LayerFx::default() });
     }
 
     /// Resuelve la escena en una lista de capas (no renderiza aún).
@@ -305,9 +347,8 @@ impl Compositor {
                 }
                 SourceKind::ChatFeed(style) => {
                     self.note_size(source.id, (source.w, source.h));
-                    let device = self.gpu.renderer.device().clone();
                     let feed = self.feeds.entry(source.id).or_insert_with(|| chat_feed::Feed::new(style));
-                    feed.draw(&device, source, style, self.feed_live, &mut layers);
+                    feed.draw(source, style, self.feed_live, &mut layers);
                     continue;
                 }
                 SourceKind::Chat(style) => {
@@ -324,6 +365,7 @@ impl Compositor {
                         h: source.h,
                         opacity: source.opacity,
                         region: FULL_REGION,
+                        fx: LayerFx::default(),
                     });
                     continue;
                 }
@@ -353,6 +395,21 @@ impl Compositor {
             self.note_size(source.id, (iw, ih));
             // "Contain": la parte visible nunca se deforma dentro de su rectángulo.
             let ((x, y, w, h), _) = contain(source.rect(), source.crop.visible((iw, ih)));
+            let effects = &source.effects;
+            let radius = match effects.mask {
+                Mask::None => 0.0,
+                Mask::Rounded => effects.radius.max(0.0),
+                Mask::Circle => 1.0e6,
+            };
+            let border = effects.border_width.clamp(0.0, w.min(h) / 2.0);
+            // El círculo es de verdad un círculo, centrado en la imagen (no una cápsula).
+            let (shape_w, shape_h) = if effects.mask == Mask::Circle { (w.min(h), w.min(h)) } else { (w, h) };
+            let shape = Shape { w: shape_w, h: shape_h, radius, border, border_rgb: effects.border_rgb };
+            if effects.shadow {
+                let blur = (w.min(h) * 0.05).clamp(6.0, 48.0);
+                layers.push(Layer::shadow((x, y, w, h), shape, blur, 0.5, source.opacity));
+            }
+            let shaped = effects.mask != Mask::None || border > 0.0;
             layers.push(Layer {
                 content: Content::Texture(texture),
                 x,
@@ -361,6 +418,7 @@ impl Compositor {
                 h,
                 opacity: source.opacity,
                 region: source.crop.uv((iw, ih)),
+                fx: LayerFx { shape: shaped.then_some(shape), shadow: None },
             });
         }
         // Con la animación acabada, esto ya es su estado final.
@@ -465,12 +523,23 @@ impl Compositor {
                         (None, [channel(16), channel(8), channel(0), 1.0])
                     }
                 };
+                let channel = |rgb: u32, shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
+                // Las formas van en píxeles de destino, para su antialias.
+                let shape = layer.fx.shape.map(|shape| platform::d3d::Shape {
+                    width: shape.w * sx,
+                    height: shape.h * sx,
+                    radius: shape.radius * sx,
+                    border: shape.border * sx,
+                    border_color: [channel(shape.border_rgb, 16), channel(shape.border_rgb, 8), channel(shape.border_rgb, 0)],
+                });
                 Draw {
                     texture,
                     color,
                     rect: [layer.x * sx, layer.y * sy, layer.w * sx, layer.h * sy],
                     region: layer.region,
                     opacity: layer.opacity * opacity,
+                    shape,
+                    shadow: layer.fx.shadow.map(|(blur, alpha)| (blur * sx, alpha)),
                 }
             })
             .collect();
@@ -539,7 +608,7 @@ impl Compositor {
     /// Capa que cubre todo el lienzo con `frame` (un render anterior).
     pub fn full_layer(&self, frame: PixelBuffer, opacity: f32) -> Layer {
         let content = self.texture_of(&frame).map_or(Content::Color(0), Content::Texture);
-        Layer { content, x: 0.0, y: 0.0, w: self.canvas.0 as f32, h: self.canvas.1 as f32, opacity, region: FULL_REGION }
+        Layer { content, x: 0.0, y: 0.0, w: self.canvas.0 as f32, h: self.canvas.1 as f32, opacity, region: FULL_REGION, fx: LayerFx::default() }
     }
 
     /// Preview a partir de la salida de programa ya renderizada (una sola capa).
@@ -666,5 +735,46 @@ mod tests {
         let (faded, _) = comp.complete_render(pending).unwrap();
         let [_, _, red] = pixel(&faded, 8, 16);
         assert!((126..=129).contains(&red), "rojo a la mitad: {red}");
+    }
+
+    #[test]
+    fn masks_borders_and_shadows_shape_a_source() {
+        let Some(gpu) = GpuResources::prepare() else { return };
+        let device = Device::shared().unwrap();
+        let mut comp = Compositor::new(gpu);
+        comp.set_canvas(128, 128);
+        let mut scene = Scene::new("Prueba");
+        scene.sources.push(Source::new("Fondo", SourceKind::Color { rgb: 0xFFFFFF }, (128, 128)));
+        // Una «cámara» verde de 64×64 en el centro, en círculo, con borde azul y sombra.
+        let mut camera = Source::new("Cámara", SourceKind::Camera { device_id: String::new() }, (128, 128));
+        camera.set_rect((32.0, 32.0, 64.0, 64.0));
+        camera.effects.mask = Mask::Circle;
+        camera.effects.border_width = 6.0;
+        camera.effects.border_rgb = 0x0000FF;
+        camera.effects.shadow = true;
+        scene.sources.push(camera);
+        let green = Arc::new(Texture::from_bgra(&device, 16, 16, &[0, 255, 0, 255].repeat(16 * 16), 64).unwrap());
+        let layers = comp.compose_at(&scene, 0, |index| {
+            (index == 1).then(|| SourceFrame { frame: PixelBuffer::from(green.clone()), person: None })
+        });
+        assert_eq!(layers.len(), 3, "fondo, sombra y cámara");
+
+        let output = comp.render(&layers, Target::Program).unwrap();
+        assert_eq!(pixel(&output, 64, 64), [0, 255, 0], "centro: la cámara");
+        assert_eq!(pixel(&output, 64, 35), [255, 0, 0], "arriba, dentro del círculo: el borde azul");
+        let [b, g, r] = pixel(&output, 34, 34);
+        assert!(b == g && g == r && r > 150, "la esquina queda fuera del círculo: fondo con algo de sombra ({r})");
+        let [below, ..] = pixel(&output, 64, 99);
+        assert!(below < 250, "debajo del círculo cae la sombra: {below}");
+        assert_eq!(pixel(&output, 4, 4), [255, 255, 255], "lejos, el fondo intacto");
+
+        // Sin efectos, la misma fuente es un cuadrado entero y sin sombra.
+        scene.sources[1].effects = Default::default();
+        let layers = comp.compose_at(&scene, 0, |index| {
+            (index == 1).then(|| SourceFrame { frame: PixelBuffer::from(green.clone()), person: None })
+        });
+        assert_eq!(layers.len(), 2);
+        let output = comp.render(&layers, Target::Program).unwrap();
+        assert_eq!(pixel(&output, 34, 34), [0, 255, 0]);
     }
 }

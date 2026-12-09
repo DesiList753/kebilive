@@ -262,24 +262,94 @@ cbuffer Uniforms : register(b0) {
     float4 rect;    // x0, y0, x1, y1 en coordenadas de recorte
     float4 region;  // u0, v0, u1, v1
     float4 color;   // premultiplicado
-    float4 params;  // x: usa la textura; y: opacidad
+    float4 params;  // x: usa la textura; y: opacidad; z: recortar a la forma; w: capa de sombra
+    float4 shape;   // forma en px de destino: ancho, alto, radio de las esquinas, grosor del borde
+    float4 quad;    // rectángulo en px de destino: ancho, alto; sombra: desenfoque (px), opacidad
+    float4 border;  // color del borde (rgb); w: hay recorte de UV
 };
 struct VertexOut {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
+    float2 local : TEXCOORD1; // 0..1 dentro del rectángulo
 };
 VertexOut vertex(uint id : SV_VertexID) {
     float2 corner = float2(id & 1, id >> 1);
     VertexOut o;
     o.position = float4(lerp(rect.x, rect.z, corner.x), lerp(rect.y, rect.w, corner.y), 0.0, 1.0);
     o.uv = float2(lerp(region.x, region.z, corner.x), lerp(region.y, region.w, corner.y));
+    o.local = corner;
     return o;
 }
 Texture2D source : register(t0);
 SamplerState smooth : register(s0);
+
+// Mantiene la muestra dentro del recorte: el filtrado lineal no debe mezclar
+// el texel vecino que queda fuera (aparecería como una línea en el borde).
+float2 inside(float2 uv, float2 size) {
+    if (border.w < 0.5) return uv; // El sampler ya limita la textura completa.
+    float2 half_texel = 0.5 / size;
+    float2 mid = (region.xy + region.zw) * 0.5;
+    float2 lo = min(region.xy + half_texel, mid);
+    float2 hi = max(region.zw - half_texel, mid);
+    return clamp(uv, lo, hi);
+}
+
+// Muestreo nítido para reducciones >1,25× (una pantalla 4K a 1080p, el
+// preview): filtro Lanczos-2 separable de 4×4 muestras en píxeles de destino.
+float4 sample_filtered(float2 uv) {
+    float2 size;
+    source.GetDimensions(size.x, size.y);
+    float2 dst_step = (region.zw - region.xy) / max(quad.xy, float2(1.0, 1.0));
+    float2 scale = abs(dst_step * size);
+    if (max(scale.x, scale.y) <= 1.25) {
+        return source.SampleLevel(smooth, inside(uv, size), 0);
+    }
+    static const float off[4] = { -1.25, -0.4167, 0.4167, 1.25 };
+    static const float weight[4] = { -0.0704, 0.5704, 0.5704, -0.0704 };
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    for (int j = 0; j < 4; j++) {
+        float4 row = float4(0.0, 0.0, 0.0, 0.0);
+        for (int i = 0; i < 4; i++) {
+            row += source.SampleLevel(smooth, inside(uv + float2(off[i], off[j]) * dst_step, size), 0) * weight[i];
+        }
+        sum += row * weight[j];
+    }
+    // Los lóbulos negativos del filtro pueden salirse del rango.
+    sum = saturate(sum);
+    sum.rgb = min(sum.rgb, sum.aaa);
+    return sum;
+}
+
+// Distancia con signo (en px) al rectángulo redondeado centrado: negativa dentro.
+float rounded_box(float2 p, float2 half_size, float r) {
+    r = clamp(r, 0.0, min(half_size.x, half_size.y));
+    float2 q = abs(p) - half_size + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
 float4 pixel(VertexOut i) : SV_Target {
-    float4 c = params.x > 0.5 ? source.Sample(smooth, i.uv) : color;
-    return c * params.y;
+    float opacity = params.y;
+    float2 p = (i.local - 0.5) * quad.xy;
+    // Sombra: negro con la forma desenfocada.
+    if (params.w > 0.5) {
+        float blur = max(quad.z, 0.5);
+        float a = 1.0 - smoothstep(-blur, blur, rounded_box(p, shape.xy * 0.5, shape.z));
+        return float4(0.0, 0.0, 0.0, a * quad.w * opacity);
+    }
+    float4 c = (params.x > 0.5 ? sample_filtered(i.uv) : color) * opacity;
+    // Máscara redondeada o circular y borde (antialias de 1 px).
+    if (params.z > 0.5) {
+        float d = rounded_box(p, shape.xy * 0.5, shape.z);
+        float outer = saturate(0.5 - d);
+        if (shape.w > 0.0) {
+            float inner = saturate(0.5 - (d + shape.w));
+            float ring = outer - inner;
+            c = c * inner + float4(border.rgb, 1.0) * ring * opacity;
+        } else {
+            c *= outer;
+        }
+    }
+    return c;
 }
 ";
 
@@ -290,9 +360,26 @@ struct Uniforms {
     region: [f32; 4],
     color: [f32; 4],
     params: [f32; 4],
+    shape: [f32; 4],
+    quad: [f32; 4],
+    border: [f32; 4],
+}
+
+/// Rectángulo redondeado centrado en el de la capa, en píxeles de destino.
+/// Con un radio enorme y lados iguales es un círculo.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shape {
+    pub width: f32,
+    pub height: f32,
+    pub radius: f32,
+    /// Grosor del borde, hacia dentro (0 = sin borde).
+    pub border: f32,
+    /// Rojo, verde y azul del borde (0..=1).
+    pub border_color: [f32; 3],
 }
 
 /// Una capa que dibujar: una textura (o un color liso) en un rectángulo.
+#[derive(Default)]
 pub struct Draw<'a> {
     /// Sin textura se pinta `color`.
     pub texture: Option<&'a Texture>,
@@ -303,6 +390,10 @@ pub struct Draw<'a> {
     /// Parte de la textura que se dibuja: u0, v0, u1, v1.
     pub region: [f32; 4],
     pub opacity: f32,
+    /// Recorta la capa a esta forma (y dibuja su borde).
+    pub shape: Option<Shape>,
+    /// En vez del contenido, la sombra de `shape`: desenfoque (px) y opacidad.
+    pub shadow: Option<(f32, f32)>,
 }
 
 /// Dibuja capas sobre texturas nuevas.
@@ -435,11 +526,23 @@ impl Renderer {
             for draw in draws {
                 let [x, y, dw, dh] = draw.rect;
                 let [r, g, b, a] = draw.color;
+                let flag = |on: bool| if on { 1.0 } else { 0.0 };
+                let shape = draw.shape.unwrap_or_default();
+                let (blur, shade) = draw.shadow.unwrap_or_default();
+                let [br, bg, bb] = shape.border_color;
                 let uniforms = Uniforms {
                     rect: [x / w * 2.0 - 1.0, 1.0 - y / h * 2.0, (x + dw) / w * 2.0 - 1.0, 1.0 - (y + dh) / h * 2.0],
                     region: draw.region,
                     color: [r * a, g * a, b * a, a],
-                    params: [if draw.texture.is_some() { 1.0 } else { 0.0 }, draw.opacity.clamp(0.0, 1.0), 0.0, 0.0],
+                    params: [
+                        flag(draw.texture.is_some()),
+                        draw.opacity.clamp(0.0, 1.0),
+                        flag(draw.shape.is_some() && draw.shadow.is_none()),
+                        flag(draw.shadow.is_some()),
+                    ],
+                    shape: [shape.width, shape.height, shape.radius, shape.border],
+                    quad: [dw, dh, blur, shade],
+                    border: [br, bg, bb, flag(draw.region != [0.0, 0.0, 1.0, 1.0])],
                 };
                 context.UpdateSubresource(&self.uniforms, 0, None, (&raw const uniforms).cast(), 0, 0);
                 context.PSSetShaderResources(0, Some(&[draw.texture.map(|t| t.view.clone())]));
@@ -509,8 +612,8 @@ mod tests {
                 4,
                 2,
                 &[
-                    Draw { texture: None, color: [1.0, 0.0, 0.0, 1.0], rect: [0.0, 0.0, 4.0, 2.0], region: full, opacity: 1.0 },
-                    Draw { texture: Some(&blue), color: [0.0; 4], rect: [2.0, 0.0, 2.0, 2.0], region: full, opacity: 1.0 },
+                    Draw { color: [1.0, 0.0, 0.0, 1.0], rect: [0.0, 0.0, 4.0, 2.0], region: full, opacity: 1.0, ..Draw::default() },
+                    Draw { texture: Some(&blue), rect: [2.0, 0.0, 2.0, 2.0], region: full, opacity: 1.0, ..Draw::default() },
                 ],
             )
             .unwrap();
@@ -518,5 +621,61 @@ mod tests {
         assert_eq!(pixels.len(), 4 * 2 * 4);
         assert_eq!(&pixels[..4], &[0, 0, 255, 255], "izquierda: rojo");
         assert_eq!(&pixels[12..16], &[255, 0, 0, 255], "derecha: la textura azul");
+    }
+
+    #[test]
+    fn clips_to_shapes_with_border_and_shadow() {
+        let Some(device) = Device::shared() else { return };
+        let renderer = Renderer::new(&device).expect("compositor");
+        let full = [0.0, 0.0, 1.0, 1.0];
+        let white = Draw { color: [1.0; 4], rect: [0.0, 0.0, 64.0, 64.0], region: full, opacity: 1.0, ..Draw::default() };
+        let pixel = |pixels: &[u8], x: usize, y: usize| -> [u8; 4] { pixels[(y * 64 + x) * 4..][..4].try_into().unwrap() };
+
+        // Un círculo rojo con borde azul de 4 px sobre blanco.
+        let circle = Shape { width: 40.0, height: 40.0, radius: 1.0e6, border: 4.0, border_color: [0.0, 0.0, 1.0] };
+        let red = Draw {
+            color: [1.0, 0.0, 0.0, 1.0],
+            rect: [12.0, 12.0, 40.0, 40.0],
+            region: full,
+            opacity: 1.0,
+            shape: Some(circle),
+            ..Draw::default()
+        };
+        let pixels = renderer.render(64, 64, &[white, red]).unwrap().read_bgra().unwrap();
+        assert_eq!(pixel(&pixels, 32, 32), [0, 0, 255, 255], "centro: rojo");
+        assert_eq!(pixel(&pixels, 32, 14), [255, 0, 0, 255], "arriba, dentro del círculo: el borde azul");
+        assert_eq!(pixel(&pixels, 13, 13), [255, 255, 255, 255], "la esquina del rectángulo queda fuera del círculo");
+
+        // La sombra de un cuadrado: negra en el centro, se desvanece hacia fuera.
+        let white = Draw { color: [1.0; 4], rect: [0.0, 0.0, 64.0, 64.0], region: full, opacity: 1.0, ..Draw::default() };
+        let square = Shape { width: 24.0, height: 24.0, ..Shape::default() };
+        let shadow = Draw { rect: [8.0, 8.0, 48.0, 48.0], region: full, opacity: 1.0, shape: Some(square), shadow: Some((8.0, 0.5)), ..Draw::default() };
+        let pixels = renderer.render(64, 64, &[white, shadow]).unwrap().read_bgra().unwrap();
+        let (center, edge, far) = (pixel(&pixels, 32, 32)[0], pixel(&pixels, 32, 20)[0], pixel(&pixels, 32, 9)[0]);
+        assert!((126..=130).contains(&center), "centro al 50 %: {center}");
+        assert!(center < edge && edge < far, "se aclara hacia fuera: {center} {edge} {far}");
+        assert!(far >= 250, "lejos no hay sombra: {far}");
+    }
+
+    #[test]
+    fn filtered_downscales_keep_flat_colors_and_blend_fine_detail() {
+        let Some(device) = Device::shared() else { return };
+        let renderer = Renderer::new(&device).expect("compositor");
+        // Un color liso sale idéntico: los pesos del filtro suman 1.
+        let flat = Texture::from_bgra(&device, 90, 90, &[40u8, 120, 200, 255].repeat(90 * 90), 90 * 4).unwrap();
+        let draw = Draw { texture: Some(&flat), rect: [0.0, 0.0, 32.0, 32.0], region: [0.0, 0.0, 1.0, 1.0], opacity: 1.0, ..Draw::default() };
+        let pixels = renderer.render(32, 32, &[draw]).unwrap().read_bgra().unwrap();
+        for p in pixels.chunks_exact(4) {
+            assert!(p[0].abs_diff(40) <= 1 && p[1].abs_diff(120) <= 1 && p[2].abs_diff(200) <= 1 && p[3] == 255, "{p:?}");
+        }
+        // Rayas verticales de 1 px, blancas y negras: reducidas a la mitad deben dar gris.
+        let stripes: Vec<u8> = (0..64 * 64).flat_map(|i| if i % 2 == 0 { [255, 255, 255, 255] } else { [0, 0, 0, 255] }).collect();
+        let texture = Texture::from_bgra(&device, 64, 64, &stripes, 64 * 4).unwrap();
+        let draw = Draw { texture: Some(&texture), rect: [0.0, 0.0, 32.0, 32.0], region: [0.0, 0.0, 1.0, 1.0], opacity: 1.0, ..Draw::default() };
+        let pixels = renderer.render(32, 32, &[draw]).unwrap().read_bgra().unwrap();
+        for x in 8..24 {
+            let value = pixels[(16 * 32 + x) * 4];
+            assert!((100..=155).contains(&value), "x={x}: {value}");
+        }
     }
 }

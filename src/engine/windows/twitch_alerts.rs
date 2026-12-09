@@ -4,8 +4,8 @@
 //! el bucle de render las pone encima de una copia del frame que sólo reciben
 //! los codificadores de Twitch (y el preview, donde la interfaz las marca).
 
-use super::cards::{CHAT_ENTRANCE, CHAT_EXIT, ChatPose, alert_card};
-use super::{CardKey, Compositor, Content, FULL_REGION, Layer};
+use super::cards::{CHAT_ENTRANCE, CHAT_EXIT, CHAT_RADIUS, ChatPose, alert_card};
+use super::{CardKey, Compositor, Content, FULL_REGION, Layer, LayerFx, Shape};
 use crate::config::{Source, TwitchAlert, TwitchAlertStyle};
 use platform::text;
 use std::sync::Arc;
@@ -116,15 +116,13 @@ impl Compositor {
         let (w, h) = (iw * fit, ih * fit);
         let x = source.x + (source.w - w) / 2.0;
         let y = source.y + (source.h - h) / 2.0 + pose.drop * (h * 0.4).clamp(16.0, 64.0);
-        self.twitch_layers.push(Layer {
-            content: Content::Texture(texture),
-            x,
-            y,
-            w,
-            h,
-            opacity: source.opacity * pose.opacity,
-            region: FULL_REGION,
-        });
+        let opacity = source.opacity * pose.opacity;
+        // Sombra suave con la forma de la tarjeta, tan translúcida como su fondo.
+        let size = style.size.clamp(8.0, 400.0) * fit;
+        let shape = Shape { w, h, radius: size * CHAT_RADIUS, border: 0.0, border_rgb: 0 };
+        let blur = (size * 0.6).clamp(6.0, 48.0);
+        self.twitch_layers.push(Layer::shadow((x, y, w, h), shape, blur, 0.45, opacity * style.bg_opacity.clamp(0.0, 1.0)));
+        self.twitch_layers.push(Layer { content: Content::Texture(texture), x, y, w, h, opacity, region: FULL_REGION, fx: LayerFx::default() });
         self.twitch_preview_only |= alert.test;
     }
 }
@@ -171,7 +169,7 @@ mod tests {
         let layers = comp.compose_at(&scene, 0, |_| None);
         assert_eq!(layers.len(), 1, "la alerta no entra en el frame común");
         let twitch = comp.take_twitch_layers().expect("capas de Twitch");
-        assert_eq!(twitch.layers.len(), 1, "la tarjeta");
+        assert_eq!(twitch.layers.len(), 2, "sombra y tarjeta");
         assert!(!twitch.preview_only);
         assert!(comp.take_twitch_layers().is_none(), "se toman una vez");
 

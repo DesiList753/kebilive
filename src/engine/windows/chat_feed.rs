@@ -7,7 +7,7 @@
 //! una imagen por `STEP`: los que llegan mientras tanto entran juntos.
 
 use super::cards::{LEAD, add_lines, chat_lines, contained, decode, font, rich_text};
-use super::{Content, FULL_REGION, Layer};
+use super::{Content, FULL_REGION, Layer, LayerFx, Shape};
 use crate::config::{ChatBackground, ChatFeed, ChatHighlight, ChatMessage, Platform, Source};
 use crate::i18n::{is_english, tr};
 use image::RgbaImage;
@@ -38,8 +38,6 @@ pub struct Feed {
     job: Option<Receiver<Column>>,
     column: Option<Column>,
     image: Option<Arc<Texture>>,
-    /// El panel de fondo ya dibujado, con lo que lo describe.
-    panel: Option<((u32, u32, u32, u32), Arc<Texture>)>,
     since: Instant,
     /// Falta componer la columna ya quieta.
     moving: bool,
@@ -91,7 +89,6 @@ impl Feed {
             job: None,
             column: None,
             image: None,
-            panel: None,
             since: Instant::now(),
             moving: false,
         }
@@ -157,29 +154,25 @@ impl Feed {
         1.0 - (1.0 - t).powi(3)
     }
 
-    /// El panel de fondo (redondeado) como textura; se dibuja al cambiar.
-    fn panel(&mut self, device: &Arc<Device>, w: f32, h: f32, style: &ChatFeed) -> Option<Arc<Texture>> {
-        let key = (w as u32, h as u32, style.bg_rgb, style.bg_radius.to_bits());
-        if let Some((known, texture)) = &self.panel
-            && *known == key
-        {
-            return Some(texture.clone());
-        }
-        let fill = Fill { rect: [0.0, 0.0, w, h], rgb: style.bg_rgb, alpha: 1.0, radius: style.bg_radius };
-        let bitmap = text::draw_card(&Card { size: (w, h), fills: vec![fill], ..Card::default() })?;
-        let texture = Arc::new(Texture::from_bgra(device, bitmap.width, bitmap.height, &bitmap.bgra, bitmap.width as usize * 4)?);
-        self.panel = Some((key, texture.clone()));
-        Some(texture)
-    }
-
     /// Añade sus capas. En directo (`live`) nunca pinta los mensajes de ejemplo.
-    pub fn draw(&mut self, device: &Arc<Device>, source: &Source, style: &ChatFeed, live: bool, layers: &mut Vec<Layer>) {
+    pub fn draw(&mut self, source: &Source, style: &ChatFeed, live: bool, layers: &mut Vec<Layer>) {
         // En píxeles enteros: el texto se ve tan nítido como se dibujó.
         let (mut x, mut y) = (source.x.round(), source.y.round());
         let (mut w, mut h) = (source.w.round(), source.h.round());
         if style.background == ChatBackground::Panel {
-            let content = self.panel(device, w, h, style).map_or(Content::Color(style.bg_rgb), Content::Texture);
-            layers.push(Layer { content, x, y, w, h, opacity: source.opacity * style.bg_opacity, region: FULL_REGION });
+            layers.push(Layer {
+                content: Content::Color(style.bg_rgb),
+                x,
+                y,
+                w,
+                h,
+                opacity: source.opacity * style.bg_opacity,
+                region: FULL_REGION,
+                fx: LayerFx {
+                    shape: Some(Shape { w, h, radius: style.bg_radius, border: 0.0, border_rgb: 0 }),
+                    ..LayerFx::default()
+                },
+            });
             let pad = (style.size * 0.6).round();
             (x, y, w, h) = (x + pad, y + pad, w - pad * 2.0, h - pad * 2.0);
         }
@@ -219,6 +212,7 @@ impl Feed {
                 h: to - from,
                 opacity: source.opacity * opacity,
                 region: [0.0, from / ih, 1.0, to / ih],
+                fx: LayerFx::default(),
             });
         }
     }
