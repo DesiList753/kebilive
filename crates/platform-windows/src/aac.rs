@@ -77,6 +77,8 @@ impl AacEncoder {
     }
 
     unsafe fn open(rate: u32, channels: u32, bitrate: u32) -> windows::core::Result<IMFTransform> {
+        // SAFETY: COM y Media Foundation están iniciados (lo garantiza quien llama) y los tipos de medio son
+        // locales.
         unsafe {
             let transform: IMFTransform = CoCreateInstance(&AACMFTEncoder, None, CLSCTX_INPROC_SERVER)?;
             let input = MFCreateMediaType()?;
@@ -152,6 +154,8 @@ impl AacEncoder {
         let bytes = samples.len() * 2;
         let frames = (samples.len() / self.channels) as i64;
         let ticks = |frames: i64| frames * 10_000_000 / i64::from(self.rate);
+        // SAFETY: el búfer mide 2 bytes por muestra y, mientras está bloqueado, se escriben exactamente
+        // `samples.len()` valores de 16 bits.
         unsafe {
             let buffer = MFCreateMemoryBuffer(bytes as u32)?;
             let mut data = std::ptr::null_mut();
@@ -172,6 +176,8 @@ impl AacEncoder {
 
     /// Pasa a `queue` todos los paquetes que el codificador tenga listos.
     unsafe fn drain(&mut self) -> windows::core::Result<()> {
+        // SAFETY: la salida es un local cuya muestra se recupera (`ManuallyDrop::take`) antes de soltarlo.
+        // Mientras `buffer` está bloqueado, `data` apunta a `len` bytes válidos.
         unsafe {
             loop {
                 let info = self.transform.GetOutputStreamInfo(0)?;

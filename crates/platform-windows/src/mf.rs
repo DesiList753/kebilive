@@ -234,6 +234,8 @@ fn nv12_desc(width: u32, height: u32, usage: D3D11_USAGE, bind: u32, cpu: u32) -
 
 impl Converter {
     unsafe fn new(device: &Arc<Device>, size: (u32, u32), fps: u32) -> windows::core::Result<Self> {
+        // SAFETY: `device` es válido y las texturas se crean con descriptores locales que viven durante cada
+        // llamada.
         unsafe {
             let video_device: ID3D11VideoDevice = device.device.cast()?;
             let video_context: ID3D11VideoContext = device.context.cast()?;
@@ -273,6 +275,8 @@ impl Converter {
             OutputHeight: self.size.1,
             Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
         };
+        // SAFETY: los descriptores son locales que viven durante cada llamada y todo es del mismo dispositivo
+        // de vídeo; `convert`, que es quien llama, tiene el contexto reservado.
         unsafe {
             let enumerator = self.video_device.CreateVideoProcessorEnumerator(&desc)?;
             let processor = self.video_device.CreateVideoProcessor(&enumerator, 0)?;
@@ -303,6 +307,8 @@ impl Converter {
             Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: 0 } },
         };
         let mut view = None;
+        // SAFETY: `desc` y `view` son locales que viven durante la llamada; `texture` y `enumerator` son del
+        // mismo dispositivo.
         unsafe { self.video_device.CreateVideoProcessorInputView(texture, enumerator, &desc, Some(&mut view))? };
         view.ok_or_else(windows::core::Error::empty)
     }
@@ -313,6 +319,9 @@ impl Converter {
         // El procesador de vídeo deja estado en el contexto que comparte con el compositor.
         let device = self.device.clone();
         let _reserved = device.lock();
+        // SAFETY: el contexto está reservado para este hilo y texturas, vistas y procesador son de
+        // `self.device`. Mientras `buffer` está bloqueado, `data` apunta a `capacity` bytes, y sólo se escribe
+        // si caben los planos Y y UV.
         unsafe {
             self.prepare(input)?;
             let view = match self.input_view(&texture.texture) {
@@ -404,6 +413,8 @@ unsafe fn enumerate(flags: i32, subtype: GUID) -> Vec<IMFActivate> {
     let output = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: subtype };
     let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut count = 0u32;
+    // SAFETY: `MFTEnumEx` deja en `list` `count` elementos que reserva él: se recorren dentro de ese número y
+    // la lista se libera una vez.
     unsafe {
         let found = MFTEnumEx(
             MFT_CATEGORY_VIDEO_ENCODER,
@@ -426,6 +437,7 @@ unsafe fn enumerate(flags: i32, subtype: GUID) -> Vec<IMFActivate> {
 unsafe fn friendly_name(activate: &IMFActivate) -> String {
     let mut text = PWSTR::null();
     let mut len = 0u32;
+    // SAFETY: Media Foundation reserva `text` con `len` caracteres: se copia y se libera una vez.
     unsafe {
         if activate.GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut text, &mut len).is_err() || text.is_null() {
             return "Media Foundation".into();
@@ -507,6 +519,7 @@ impl Session {
             Codec::Hevc => MFVideoFormat_HEVC,
         };
         let mut candidates = Vec::new();
+        // SAFETY: sólo consulta qué codificadores hay instalados.
         unsafe {
             if cfg.hardware {
                 candidates.extend(enumerate(MFT_ENUM_FLAG_HARDWARE.0, subtype).into_iter().map(|a| (a, true)));
@@ -524,6 +537,7 @@ impl Session {
             let (activate, hardware) = &candidates[index];
             // SAFETY: cada candidato se configura con objetos de este hilo.
             let name = unsafe { friendly_name(activate) };
+            // SAFETY: como el nombre, se configura con objetos de este hilo.
             let mut result = unsafe { Self::configure(device, cfg, subtype, activate, None, *hardware, name.clone()) };
             if result.is_err() && *hardware {
                 // Hay codificadores (AMD) que sólo arrancan con un dispositivo
@@ -558,6 +572,8 @@ impl Session {
     ) -> windows::core::Result<Self> {
         let size = ((cfg.width & !1).max(16), (cfg.height & !1).max(16));
         let fps = cfg.fps.max(1);
+        // SAFETY: `activate` es un candidato válido y todo se configura en este hilo. El gestor de D3D que se
+        // pasa en crudo se guarda en la sesión, así que vive tanto como el codificador.
         unsafe {
             let transform: IMFTransform = activate.ActivateObject()?;
             let attributes = transform.GetAttributes().ok();
@@ -671,6 +687,7 @@ impl Session {
             let Some(events) = self.events.clone() else {
                 // Síncrono: un frame entra y se recoge todo lo que salga.
                 match jobs.recv_timeout(Duration::from_millis(100)) {
+                    // SAFETY: el codificador es de este hilo.
                     Ok(job) => unsafe {
                         if let Err(e) = self.push(&job, shared) {
                             report("recibir un frame", e);
@@ -695,9 +712,11 @@ impl Session {
             // SAFETY: interfaces válidas de este hilo.
             while let Ok(event) = unsafe { events.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
                 idle = false;
+                // SAFETY: evento válido recién recibido.
                 match unsafe { event.GetType() } {
                     Ok(kind) if kind == METransformNeedInput.0 as u32 => wanted += 1,
                     Ok(kind) if kind == METransformHaveOutput.0 as u32 => {
+                        // SAFETY: el codificador es de este hilo y ha avisado de que tiene salida.
                         if let Err(e) = unsafe { self.pull(on_packet) } {
                             report("entregar un frame", e);
                         }
@@ -707,6 +726,7 @@ impl Session {
             }
             if wanted > 0 {
                 match jobs.recv_timeout(Duration::from_millis(2)) {
+                    // SAFETY: el codificador es de este hilo y ha pedido entrada.
                     Ok(job) => match unsafe { self.push(&job, shared) } {
                         Ok(()) => wanted -= 1,
                         Err(e) => report("recibir un frame", e),
@@ -729,6 +749,8 @@ impl Session {
 
     /// Da un frame al codificador.
     unsafe fn push(&mut self, job: &Job, shared: &Shared) -> windows::core::Result<()> {
+        // SAFETY: el codificador y las muestras son de este hilo; `convert` sólo escribe dentro de la capacidad
+        // del búfer, que mide un frame NV12.
         unsafe {
             let bitrate = shared.bitrate_bps.load(Ordering::Relaxed);
             if bitrate != self.applied_bitrate {
@@ -754,6 +776,8 @@ impl Session {
 
     /// Recoge un frame codificado, si lo hay, y lo entrega. `false`: no había.
     unsafe fn pull(&mut self, on_packet: &mut PacketHandler) -> windows::core::Result<bool> {
+        // SAFETY: el codificador es de este hilo. La salida es un local cuya muestra se recupera
+        // (`ManuallyDrop::take`) antes de soltarlo.
         unsafe {
             for _ in 0..2 {
                 let info = self.transform.GetOutputStreamInfo(0)?;
@@ -796,6 +820,8 @@ impl Session {
     }
 
     unsafe fn deliver(&mut self, sample: &IMFSample, on_packet: &mut PacketHandler) -> windows::core::Result<()> {
+        // SAFETY: `blob` lo reserva Media Foundation con `len` bytes: se copia y se libera una vez. Mientras
+        // `buffer` está bloqueado, `data` apunta a `len` bytes válidos.
         unsafe {
             let pts_ms = sample.GetSampleTime().unwrap_or(0) / 10_000;
             let dts_ms = sample.GetUINT64(&MFSampleExtension_DecodeTimestamp).map_or(pts_ms, |t| t as i64 / 10_000);
