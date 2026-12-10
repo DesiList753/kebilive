@@ -4,7 +4,9 @@
 //!
 //! Cada codificador vive en su hilo. Los frames llegan como texturas BGRA; el
 //! procesador de vídeo de Direct3D los escala y los pasa a NV12 en la GPU, y de
-//! ahí se bajan a memoria para el codificador. La salida es Annex B.
+//! ahí se bajan a memoria para el codificador. Sin procesador de vídeo (Direct3D
+//! sin GPU, como en máquinas virtuales), la conversión se hace en la CPU. La
+//! salida es Annex B.
 
 use crate::d3d::{Device, Texture};
 use std::mem::ManuallyDrop;
@@ -27,6 +29,25 @@ use windows::core::{GUID, Interface, PWSTR};
 pub enum Codec {
     H264,
     Hevc,
+}
+
+impl Codec {
+    fn subtype(self) -> GUID {
+        match self {
+            Codec::H264 => MFVideoFormat_H264,
+            Codec::Hevc => MFVideoFormat_HEVC,
+        }
+    }
+}
+
+/// ¿Hay algún codificador de `codec` instalado, en la GPU o por software? De HEVC
+/// no siempre: GPU antiguas, máquinas virtuales o equipos sin GPU.
+pub fn has_encoder(codec: Codec) -> bool {
+    startup()
+        && [MFT_ENUM_FLAG_HARDWARE.0, MFT_ENUM_FLAG_SYNCMFT.0].into_iter().any(|flags| {
+            // SAFETY: sólo consulta qué codificadores hay; los candidatos se sueltan sin activarlos.
+            !unsafe { enumerate(flags, codec.subtype()) }.is_empty()
+        })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,8 +223,39 @@ fn run(
     }
 }
 
+/// De los frames BGRA al NV12 (con escalado) que espera el codificador, en memoria.
+enum Converter {
+    Gpu(GpuConverter),
+    Cpu(CpuConverter),
+}
+
+impl Converter {
+    unsafe fn new(device: &Arc<Device>, size: (u32, u32), fps: u32) -> windows::core::Result<Self> {
+        // SAFETY: mismas condiciones que `GpuConverter::new`.
+        match unsafe { GpuConverter::new(device, size, fps) } {
+            Ok(gpu) => Ok(Self::Gpu(gpu)),
+            Err(e) => {
+                // Direct3D sin GPU (WARP: máquinas virtuales, escritorio remoto, servidores) no
+                // tiene procesador de vídeo; sin esto no arrancaría ni el codificador por software.
+                log::info!("Sin procesador de vídeo en Direct3D ({e}): el NV12 se prepara en la CPU");
+                Ok(Self::Cpu(CpuConverter { device: device.clone(), size, staging: None }))
+            }
+        }
+    }
+
+    unsafe fn convert(&mut self, texture: &Texture, buffer: &IMFMediaBuffer) -> windows::core::Result<()> {
+        // SAFETY: las de cada conversión (ver ahí).
+        unsafe {
+            match self {
+                Self::Gpu(gpu) => gpu.convert(texture, buffer),
+                Self::Cpu(cpu) => cpu.convert(texture, buffer),
+            }
+        }
+    }
+}
+
 /// Conversión de BGRA a NV12 (con escalado) en la GPU y bajada a memoria.
-struct Converter {
+struct GpuConverter {
     device: Arc<Device>,
     video_device: ID3D11VideoDevice,
     video_context: ID3D11VideoContext,
@@ -232,7 +284,7 @@ fn nv12_desc(width: u32, height: u32, usage: D3D11_USAGE, bind: u32, cpu: u32) -
     }
 }
 
-impl Converter {
+impl GpuConverter {
     unsafe fn new(device: &Arc<Device>, size: (u32, u32), fps: u32) -> windows::core::Result<Self> {
         // SAFETY: `device` es válido y las texturas se crean con descriptores locales que viven durante cada
         // llamada.
@@ -376,6 +428,114 @@ impl Converter {
     }
 }
 
+/// Conversión en la CPU, para cuando Direct3D no tiene procesador de vídeo.
+struct CpuConverter {
+    device: Arc<Device>,
+    size: (u32, u32),
+    /// Copia legible del frame, con su tamaño.
+    staging: Option<((u32, u32), ID3D11Texture2D)>,
+}
+
+impl CpuConverter {
+    /// Convierte `texture` y deja el NV12 (Y y luego UV, filas sin relleno) en `buffer`.
+    unsafe fn convert(&mut self, texture: &Texture, buffer: &IMFMediaBuffer) -> windows::core::Result<()> {
+        let input = (texture.width(), texture.height());
+        let device = self.device.clone();
+        // SAFETY: la copia intermedia es BGRA del tamaño de `texture` y del mismo dispositivo. Mientras está
+        // mapeada, `pData` cubre `height - 1` filas de `RowPitch` bytes más una de `width * 4`; mientras `buffer`
+        // está bloqueado, `data` apunta a `capacity` bytes, y sólo se escribe si cabe el frame NV12.
+        unsafe {
+            if !self.staging.as_ref().is_some_and(|(size, _)| *size == input) {
+                self.staging = None;
+                let desc = crate::d3d::bgra_desc(input.0, input.1, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ.0 as u32);
+                let mut staging = None;
+                device.device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+                self.staging = Some((input, staging.ok_or_else(windows::core::Error::empty)?));
+            }
+            let Some((_, staging)) = &self.staging else { return Err(windows::core::Error::empty()) };
+            let context = &device.context;
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            {
+                // Sólo la copia y el mapeo reservan el contexto: la conversión no lo usa.
+                let _reserved = device.lock();
+                context.CopyResource(staging, &texture.texture);
+                context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            }
+            let (pitch, row) = (mapped.RowPitch as usize, input.0 as usize * 4);
+            let length = self.size.0 as usize * self.size.1 as usize * 3 / 2;
+            let mut data = std::ptr::null_mut();
+            let mut capacity = 0u32;
+            let locked = buffer.Lock(&mut data, Some(&mut capacity), None);
+            let fits = locked.is_ok() && !mapped.pData.is_null() && !data.is_null() && pitch >= row && capacity as usize >= length;
+            if fits {
+                let source = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), pitch * (input.1 as usize - 1) + row);
+                let target = std::slice::from_raw_parts_mut(data, length);
+                bgra_to_nv12(source, pitch, input, target, self.size);
+            }
+            if locked.is_ok() {
+                let _ = buffer.Unlock();
+            }
+            context.Unmap(staging, 0);
+            locked?;
+            if !fits {
+                return Err(windows::core::Error::empty());
+            }
+            buffer.SetCurrentLength(length as u32)
+        }
+    }
+}
+
+/// Pasa `source` (BGRA de tamaño `from`, filas de `pitch` bytes) a NV12 de tamaño `to` (par) en `target`:
+/// escalado bilineal y BT.709 de rango limitado, como el procesador de vídeo.
+fn bgra_to_nv12(source: &[u8], pitch: usize, from: (u32, u32), target: &mut [u8], to: (u32, u32)) {
+    let (width, height) = (to.0 as usize & !1, to.1 as usize & !1);
+    let needed = pitch.saturating_mul((from.1 as usize).saturating_sub(1)) + from.0 as usize * 4;
+    if from.0 == 0 || from.1 == 0 || pitch < from.0 as usize * 4 || source.len() < needed || target.len() < width * height * 3 / 2 {
+        return;
+    }
+    // Por cada columna (o fila) de la salida: los dos píxeles de la entrada que la rodean y
+    // el peso del segundo (sobre 256), con los centros alineados.
+    let axis = |from: u32, to: usize| -> Vec<(usize, usize, u32)> {
+        let last = from as usize - 1;
+        let scale = from as f32 / to as f32;
+        (0..to)
+            .map(|i| {
+                let at = ((i as f32 + 0.5) * scale - 0.5).max(0.0);
+                let first = (at as usize).min(last);
+                let weight = ((at - first as f32) * 256.0).round().min(256.0) as u32;
+                (first, (first + 1).min(last), weight)
+            })
+            .collect()
+    };
+    let (columns, rows) = (axis(from.0, width), axis(from.1, height));
+    let rgb = |x: usize, y: usize| -> [u32; 3] {
+        let ((x0, x1, fx), (y0, y1, fy)) = (columns[x], rows[y]);
+        let at = |px: usize, py: usize, channel: usize| u32::from(source[py * pitch + px * 4 + channel]);
+        // De B-G-R a R-G-B.
+        [2, 1, 0].map(|channel| {
+            let top = at(x0, y0, channel) * (256 - fx) + at(x1, y0, channel) * fx;
+            let bottom = at(x0, y1, channel) * (256 - fx) + at(x1, y1, channel) * fx;
+            (top * (256 - fy) + bottom * fy + (1 << 15)) >> 16
+        })
+    };
+    let (luma, chroma) = target.split_at_mut(width * height);
+    for by in 0..height / 2 {
+        for bx in 0..width / 2 {
+            let mut sum = [0u32; 3];
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (x, y) = (bx * 2 + dx, by * 2 + dy);
+                let [r, g, b] = rgb(x, y);
+                luma[y * width + x] = (((47 * r + 157 * g + 16 * b + 128) >> 8) + 16) as u8;
+                sum = [sum[0] + r, sum[1] + g, sum[2] + b];
+            }
+            // El croma de cada bloque de 2×2, con su color medio.
+            let [r, g, b] = sum.map(|total| ((total + 2) / 4) as i32);
+            chroma[by * width + bx * 2] = (((-26 * r - 87 * g + 112 * b + 128) >> 8) + 128) as u8;
+            chroma[by * width + bx * 2 + 1] = (((112 * r - 102 * g - 10 * b + 128) >> 8) + 128) as u8;
+        }
+    }
+}
+
 struct Session {
     activate: IMFActivate,
     transform: IMFTransform,
@@ -514,10 +674,7 @@ fn pack(high: u32, low: u32) -> u64 {
 
 impl Session {
     unsafe fn open(device: &Arc<Device>, cfg: &EncoderConfig) -> Result<Self, String> {
-        let subtype = match cfg.codec {
-            Codec::H264 => MFVideoFormat_H264,
-            Codec::Hevc => MFVideoFormat_HEVC,
-        };
+        let subtype = cfg.codec.subtype();
         let mut candidates = Vec::new();
         // SAFETY: sólo consulta qué codificadores hay instalados.
         unsafe {
@@ -917,6 +1074,80 @@ mod tests {
             assert!(packets[0].1, "el primero es un keyframe");
             assert!(packets.iter().all(|p| p.0 > 0 && p.2), "todos en Annex B");
             assert!(packets.iter().filter(|p| p.1).count() >= 2, "el keyframe pedido a mitad");
+        }
+    }
+
+    #[test]
+    fn cpu_conversion_uses_bt709_limited_range_and_scales() {
+        // Mitad izquierda negra y derecha blanca, arriba; abajo, rojo puro. De 8×4 a 4×2.
+        let mut bgra = Vec::new();
+        for y in 0..4 {
+            for x in 0..8 {
+                bgra.extend_from_slice(match (y < 2, x < 4) {
+                    (true, true) => &[0, 0, 0, 255],
+                    (true, false) => &[255, 255, 255, 255],
+                    (false, _) => &[0, 0, 255, 255],
+                });
+            }
+        }
+        let mut nv12 = vec![0u8; 4 * 2 * 3 / 2];
+        bgra_to_nv12(&bgra, 8 * 4, (8, 4), &mut nv12, (4, 2));
+        assert_eq!(&nv12[..8], &[16, 16, 235, 235, 63, 63, 63, 63], "luma");
+        // Cada bloque de 2×2 mezcla una fila de blanco o negro con una de rojo.
+        assert_eq!(&nv12[8..], &[115, 184, 115, 184], "croma");
+
+        // Con el tamaño justo no hay mezcla; una salida pequeña no rompe nada.
+        let mut same = vec![0u8; 8 * 4 * 3 / 2];
+        bgra_to_nv12(&bgra, 8 * 4, (8, 4), &mut same, (8, 4));
+        assert_eq!(&same[..8], &[16, 16, 16, 16, 235, 235, 235, 235]);
+        assert_eq!(&same[32..36], &[128, 128, 128, 128], "negro y blanco no tienen color");
+        bgra_to_nv12(&bgra, 8 * 4, (8, 4), &mut [0u8; 4], (8, 4));
+    }
+
+    #[test]
+    fn cpu_conversion_matches_the_video_processor() {
+        let Some(device) = Device::shared() else { return };
+        assert!(startup());
+        let (width, height) = (320u32, 240u32);
+        // Degradados suaves: el filtro de escalado de cada controlador apenas cambia nada.
+        let pixels: Vec<u8> = (0..width * height)
+            .flat_map(|i| {
+                let (x, y) = (i % width, i / width);
+                [(x * 255 / width) as u8, (y * 255 / height) as u8, ((x + y) * 255 / (width + height)) as u8, 255]
+            })
+            .collect();
+        let texture = Texture::from_bgra(&device, width, height, &pixels, width as usize * 4).unwrap();
+        for size in [(width, height), (160, 120)] {
+            let frame = |converter: &mut Converter| {
+                let length = size.0 * size.1 * 3 / 2;
+                // SAFETY: búfer y conversión de este hilo, del tamaño de un frame NV12 de `size`.
+                unsafe {
+                    let buffer = MFCreateMemoryBuffer(length).unwrap();
+                    converter.convert(&texture, &buffer).unwrap();
+                    let (mut data, mut current) = (std::ptr::null_mut(), 0u32);
+                    buffer.Lock(&mut data, None, Some(&mut current)).unwrap();
+                    let out = std::slice::from_raw_parts(data, current as usize).to_vec();
+                    buffer.Unlock().unwrap();
+                    out
+                }
+            };
+            // SAFETY: dispositivo válido; los conversores se usan sólo en este hilo.
+            let gpu = match unsafe { GpuConverter::new(&device, size, 30) } {
+                Ok(gpu) => frame(&mut Converter::Gpu(gpu)),
+                Err(e) => {
+                    eprintln!("sin procesador de vídeo: {e}");
+                    return;
+                }
+            };
+            let cpu = frame(&mut Converter::Cpu(CpuConverter { device: device.clone(), size, staging: None }));
+            assert_eq!(gpu.len(), cpu.len());
+            let luma = (size.0 * size.1) as usize;
+            let mean = |range: std::ops::Range<usize>| {
+                range.clone().map(|i| (i32::from(gpu[i]) - i32::from(cpu[i])).abs()).sum::<i32>() as f32 / range.len() as f32
+            };
+            let (y, uv) = (mean(0..luma), mean(luma..gpu.len()));
+            eprintln!("{size:?}: diferencia media Y {y:.2}, UV {uv:.2}");
+            assert!(y < 2.0 && uv < 2.0, "{size:?}: Y {y:.2}, UV {uv:.2}");
         }
     }
 }

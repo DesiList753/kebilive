@@ -932,10 +932,10 @@ impl Engine {
             self.inner.sync_captures();
         }
         // Las plataformas verticales no aceptan HEVC: el vertical va siempre en H.264.
-        let kind = match canvas {
+        let kind = usable_kind(match canvas {
             Canvas::Vertical if out.encoder.is_hevc() => EncoderKind::H264Hardware,
             _ => out.encoder,
-        };
+        });
         let video_kbps = config.stream_bitrate(canvas);
         if video_kbps < config.canvas_bitrate(canvas) {
             log::info!("{width}×{height}: {video_kbps} kbps, el máximo que admiten todos sus destinos");
@@ -1016,7 +1016,7 @@ impl Engine {
             }
         }
         let out = &config.output;
-        let kind = out.record_codec.encoder_kind();
+        let kind = usable_kind(out.record_codec.encoder_kind());
         let info = SessionInfo {
             width: video.width,
             height: video.height,
@@ -1699,6 +1699,14 @@ fn shown_output<'a>(twitch: &'a Option<(PixelBuffer, bool)>, out: &'a Option<Pix
     twitch.as_ref().map(|(frame, _)| frame).or(out.as_ref())
 }
 
+/// El códec que de verdad se abrirá. En Windows hay equipos sin codificador HEVC:
+/// ahí se emite y se graba en H.264 (ver `video_encoder::usable_kind`).
+fn usable_kind(kind: EncoderKind) -> EncoderKind {
+    #[cfg(windows)]
+    let kind = super::video_encoder::usable_kind(kind);
+    kind
+}
+
 /// Peticiones de keyframe a un codificador de una sola pista (sin retenerlo).
 fn requester_for(encoder: &Arc<VideoEncoder>) -> KeyframeRequester {
     let weak = Arc::downgrade(encoder);
@@ -2217,13 +2225,14 @@ fn recording_quality_uses_dedicated_high_bitrate_encoder_and_releases_cleanly() 
 
         let (engine, _preview) = Engine::new(&cfg);
         let path = engine.start_record(&cfg).unwrap();
+        let expected_kind = usable_kind(expected_kind);
         {
             let guard = engine.inner.session.lock();
             let session = guard.as_ref().unwrap();
             assert!(session.pipelines[0].is_none(), "no crea pipeline de emisión sólo por grabar");
             let rec = session.recording.as_ref().expect("codificador dedicado de grabación");
             assert_eq!(rec.kind, expected_kind);
-            assert_eq!(rec.info.hevc, codec == RecordCodec::Hevc);
+            assert_eq!(rec.info.hevc, expected_kind.is_hevc());
             assert_eq!(rec.info.video_kbps, RecordQuality::High.bitrate_kbps(1280, 720, 30).unwrap());
             assert!(rec.info.video_kbps > cfg.output.video_bitrate_kbps);
             assert!(rec.governor.is_none(), "el bitrate dinámico de red no debe degradar la grabación");

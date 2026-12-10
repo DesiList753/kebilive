@@ -17,6 +17,16 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 pub use crate::engine::encoding::{FrameTick, KeyframeClock, KeyframeNeed, KeyframeRequester, PacketSink, VideoEncoderConfig};
 
+/// `kind`, o H.264 si pide HEVC y no hay codificador HEVC (GPU antigua, máquina
+/// virtual o equipo sin GPU): mejor eso que no poder emitir ni grabar.
+pub fn usable_kind(kind: EncoderKind) -> EncoderKind {
+    if kind.is_hevc() && !mf::has_encoder(mf::Codec::Hevc) {
+        log::warn!("No hay codificador HEVC en este equipo: se usa H.264");
+        return EncoderKind::H264Hardware;
+    }
+    kind
+}
+
 struct Output {
     sink: PacketSink,
     hevc: bool,
@@ -409,12 +419,20 @@ mod tests {
                 return None;
             }
         };
+        let software = encoder.hardware() == Some(false);
+        if software && kind != EncoderKind::H264Software {
+            // Sin GPU (como en el CI) se abre el de software, que ya se prueba como tal.
+            eprintln!("sin codificador {kind:?} en la GPU");
+            return None;
+        }
+        // Por software, a tiempo real: más deprisa, con las demás pruebas en marcha, se llena la cola.
+        let pace = Duration::from_millis(if software { 33 } else { 10 });
         let frame = test_frame::bgra(640, 360);
         for i in 0..75u64 {
             // Sin reintentos: un frame rechazado pasaría su keyframe al siguiente.
             // Redondeo hacia arriba: cada frame cae en su propio tick del reloj de keyframes.
             assert!(encoder.encode(&frame, (i * 1000).div_ceil(30), 33), "{kind:?}: frame {i} rechazado");
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(pace);
         }
         for _ in 0..300 {
             if encoder.frames_encoded() >= 70 {
