@@ -796,8 +796,9 @@ fn resync_button_realigns_a_running_broadcast_twice(cx: &mut TestAppContext) {
         m.stats.encoders.iter().any(|e| e.hardware == Some(false))
     });
     // El audio se retoma con el keyframe; por software (equipos sin GPU, como el CI)
-    // éste sale con más retraso.
-    let audio_within = if software { 500 } else { 150 };
+    // éste sale con más retraso: en las máquinas de Windows Server 2022 de GitHub
+    // pasa de medio segundo.
+    let audio_within = if software { 1000 } else { 150 };
     cx.update(|window, cx| frame(window, cx));
     for _ in 0..2 {
         let button = cx.debug_bounds("resync-stream").expect("control visible en directo");
@@ -816,7 +817,11 @@ fn resync_button_realigns_a_running_broadcast_twice(cx: &mut TestAppContext) {
                     key = Some(msg.timestamp);
                 }
             } else if msg.type_id == 8 && msg.payload[1] == 1 && let Some(ts) = key {
-                assert!(msg.timestamp >= ts && msg.timestamp - ts < audio_within);
+                assert!(
+                    msg.timestamp >= ts && msg.timestamp - ts < audio_within,
+                    "audio en {} ms con el keyframe en {ts} ms (máximo {audio_within} ms después)",
+                    msg.timestamp
+                );
                 before = msg.timestamp;
                 break;
             }
