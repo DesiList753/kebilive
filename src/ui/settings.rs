@@ -114,6 +114,7 @@ fn section_lead(ix: usize) -> &'static str {
         3 if cfg!(windows) => tr("Micrófono y sonido del PC.", "Microphone and PC sound."),
         3 => tr("Micrófono y sonido del Mac.", "Microphone and Mac sound."),
         4 => tr("Dónde y con qué calidad se guardan las grabaciones.", "Where recordings go, and at what quality."),
+        _ if cfg!(windows) => tr("Idioma, actualizaciones y botones del ratón.", "Language, updates and mouse buttons."),
         _ => tr("Idioma, notificaciones y botones del ratón.", "Language, notifications and mouse buttons."),
     }
 }
@@ -1530,35 +1531,47 @@ impl SettingsView {
             .child(group(
                 tr("Aplicación", "App"),
                 [
-                    row(
+                    Some(row(
                         tr("Idioma", "Language"),
                         None,
                         choice("language", main, languages, language, false, |m, l, cx| m.set_language(l, cx)),
                         cx,
-                    ),
-                    row(
-                        tr("Ocultar las notificaciones", "Hide notifications"),
-                        Some(tr(
-                            "Los avisos de macOS no salen en el directo ni en las grabaciones al capturar la pantalla. Tú los sigues viendo.",
-                            "macOS notifications stay out of your stream and recordings when you capture the screen. You still see them.",
-                        )),
-                        Switch::new("hide-notifications")
-                            .checked(hide_notifications)
-                            .on_change(on(main, |m, on: &bool, _, cx| m.set_hide_notifications(*on, cx))),
-                        cx,
-                    ),
-                    row(
+                    )),
+                    // Windows no deja apartar de una captura los avisos de otras apps.
+                    cfg!(target_os = "macos").then(|| {
+                        row(
+                            tr("Ocultar las notificaciones", "Hide notifications"),
+                            Some(tr(
+                                "Los avisos de macOS no salen en el directo ni en las grabaciones al capturar la pantalla. Tú los sigues viendo.",
+                                "macOS notifications stay out of your stream and recordings when you capture the screen. You still see them.",
+                            )),
+                            Switch::new("hide-notifications")
+                                .checked(hide_notifications)
+                                .on_change(on(main, |m, on: &bool, _, cx| m.set_hide_notifications(*on, cx))),
+                            cx,
+                        )
+                    }),
+                    Some(row(
                         tr("Buscar actualizaciones", "Check for updates"),
-                        Some(tr(
-                            "Al abrir la app y cada 6 horas. Si hay una versión nueva, sale un botón para instalarla arriba a la derecha; nunca se instala sola.",
-                            "When the app opens and every 6 hours. If there's a new version, a button to install it shows up at the top right; it never installs on its own.",
-                        )),
+                        Some(if cfg!(windows) {
+                            tr(
+                                "Al abrir la app y cada 6 horas. Si hay una versión nueva, sale un botón arriba a la derecha que abre su página para descargarla.",
+                                "When the app opens and every 6 hours. If there's a new version, a button at the top right opens its page so you can download it.",
+                            )
+                        } else {
+                            tr(
+                                "Al abrir la app y cada 6 horas. Si hay una versión nueva, sale un botón para instalarla arriba a la derecha; nunca se instala sola.",
+                                "When the app opens and every 6 hours. If there's a new version, a button to install it shows up at the top right; it never installs on its own.",
+                            )
+                        }),
                         Switch::new("check-updates")
                             .checked(check_updates)
                             .on_change(on(main, |m, on: &bool, _, cx| m.set_check_updates(*on, cx))),
                         cx,
-                    ),
-                ],
+                    )),
+                ]
+                .into_iter()
+                .flatten(),
                 cx,
             ))
             .child(

@@ -129,6 +129,11 @@ fn push_block(input: &AudioInput, block: &Block<'_>) {
 
 // ---------- Pantalla, ventanas y audio del sistema ----------
 
+/// Ajustes → General → «Ocultar las notificaciones» es de macOS: Windows no deja
+/// apartar de una captura de pantalla las ventanas de otra app (sus avisos los
+/// pinta el shell), así que aquí no hace nada y Ajustes no lo ofrece.
+pub fn set_hide_notifications(_on: bool) {}
+
 #[derive(Clone, Debug)]
 pub enum ScreenTarget {
     Display { display: DisplayRef, cursor: bool },

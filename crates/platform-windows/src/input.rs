@@ -77,6 +77,13 @@ pub fn has_permission() -> bool {
     true
 }
 
+/// No hay permiso que pedir (ver [`has_permission`]): Ajustes nunca ofrece ir a
+/// su panel. Se deja la página de privacidad por si se llega a abrir.
+pub const PERMISSION_SETTINGS_URL: &str = "ms-settings:privacy";
+
+/// Sin permiso que pedir, no hace nada.
+pub fn request_permission() {}
+
 /// Despierta al hilo del gancho para que lo ponga o lo quite. Si aún no puede
 /// recibir mensajes, leerá lo que se pide al empezar.
 fn wake() {
