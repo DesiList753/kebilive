@@ -76,7 +76,12 @@ impl GpuSampler {
                 (Some(avg), Some(u)) => Some(avg + (u - avg) * 0.35),
                 (_, u) => u,
             };
-            // Windows no expone un estado térmico ni un modo de bajo consumo equivalentes.
+            // Windows no expone un estado térmico; su modo de bajo consumo es el
+            // ahorro de energía.
+            #[cfg(windows)]
+            {
+                self.low_power_mode = platform::process::energy_saver_on();
+            }
             #[cfg(target_os = "macos")]
             super::sys::autoreleasepool(|| {
                 use objc2_foundation::{NSProcessInfo, NSProcessInfoThermalState};
@@ -242,7 +247,23 @@ pub fn diagnose(
             action: Some(Fix::OpenVideoSettings),
         });
     }
-    if gpu.low_power_mode {
+    if gpu.low_power_mode && cfg!(windows) {
+        out.push(Finding {
+            level: Level::Warn,
+            title: tr("Ahorro de energía activado", "Energy saver is on").into(),
+            why: tr(
+                "Windows limita el rendimiento de la CPU y la GPU para ahorrar energía.",
+                "Windows limits CPU and GPU performance to save energy.",
+            )
+            .into(),
+            fix: tr(
+                "Desactívalo en Configuración → Sistema → Energía y batería (o conecta el cargador si sólo se activa con batería).",
+                "Turn it off in Settings → System → Power & battery (or plug in the charger if it only turns on while on battery).",
+            )
+            .into(),
+            action: Some(Fix::OpenBatterySettings),
+        });
+    } else if gpu.low_power_mode {
         out.push(Finding {
             level: Level::Warn,
             title: tr("Modo de bajo consumo activado", "Low Power Mode is on").into(),

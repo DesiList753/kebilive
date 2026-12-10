@@ -4,7 +4,8 @@
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::System::Power::{
-    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, EXECUTION_STATE, SetThreadExecutionState,
+    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, EXECUTION_STATE, GetSystemPowerStatus, SYSTEM_POWER_STATUS,
+    SetThreadExecutionState,
 };
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
@@ -94,6 +95,15 @@ pub fn system_memory() -> Option<(u64, u64)> {
     // SAFETY: la estructura lleva su tamaño, como exige la función.
     unsafe { GlobalMemoryStatusEx(&mut status).ok()? };
     Some((status.ullTotalPhys, status.ullAvailPhys))
+}
+
+/// Si está activado el ahorro de energía (el «ahorro de batería» de Windows 10):
+/// como el modo de bajo consumo de macOS, frena la CPU, la GPU y lo que corre en
+/// segundo plano. En Windows 11 puede estar activado también con el cargador.
+pub fn energy_saver_on() -> bool {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: puntero a una estructura local que la llamada rellena.
+    unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.SystemStatusFlag == 1
 }
 
 /// Versión de Windows («10.0.26100»). Se lee del registro: `GetVersionEx`
@@ -227,6 +237,7 @@ mod tests {
         assert!(cpu_brand().is_some());
         let logical = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
         assert!(physical_cores().is_some_and(|cores| (1..=logical).contains(&cores)));
+        eprintln!("ahorro de energía: {}", energy_saver_on());
         assert!(user_locale().is_some());
     }
 

@@ -14,7 +14,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Window
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-const BATTERY_SETTINGS: &str = "x-apple.systempreferences:com.apple.Battery-Settings.extension";
+const BATTERY_SETTINGS: &str =
+    if cfg!(windows) { "ms-settings:batterysaver" } else { "x-apple.systempreferences:com.apple.Battery-Settings.extension" };
 
 fn color(level: Level, _cx: &App) -> Hsla {
     match level {
@@ -200,9 +201,10 @@ fn stages(s: &Stats, configured: EncoderKind, cx: &App) -> Div {
         ))
         .children(encoder_rows)
         .child(row(tr("Uso de GPU", "GPU usage"), usage.0, usage.1))
-        .child(row(tr("Temperatura", "Temperature"), thermal.0.into(), Some(thermal.1)))
+        // Windows no da la temperatura del equipo.
+        .when(cfg!(target_os = "macos"), |el| el.child(row(tr("Temperatura", "Temperature"), thermal.0.into(), Some(thermal.1))))
         .child(row(
-            tr("Bajo consumo", "Low Power Mode"),
+            if cfg!(windows) { tr("Ahorro de energía", "Energy saver") } else { tr("Bajo consumo", "Low Power Mode") },
             if s.gpu.low_power_mode { tr("Activado", "On").into() } else { tr("Desactivado", "Off").into() },
             Some(if s.gpu.low_power_mode { Level::Warn } else { Level::Ok }),
         ))
@@ -240,6 +242,7 @@ fn finding_card(ix: usize, f: Finding, main: &Entity<MainView>, cx: &App) -> Div
         let main = main.clone();
         let (label, icon) = match fix {
             Fix::UseHardwareEncoder => (tr("Usar H.264 por hardware", "Use hardware H.264"), IconName::Cpu),
+            Fix::OpenBatterySettings if cfg!(windows) => (tr("Abrir ajustes de energía", "Open power settings"), IconName::ExternalLink),
             Fix::OpenBatterySettings => (tr("Abrir ajustes de batería", "Open battery settings"), IconName::ExternalLink),
             Fix::OpenVideoSettings => (tr("Ajustes de vídeo", "Video settings"), IconName::Settings),
         };
