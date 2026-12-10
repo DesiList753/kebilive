@@ -1,6 +1,6 @@
 //! Fuente «Chat»: los últimos mensajes en columna; los nuevos entran por abajo.
 //!
-//! Como en macOS (`engine/compositor/chat_feed.rs`): cada mensaje se dibuja
+//! Cada mensaje se dibuja
 //! una sola vez, fuera del hilo de composición, y los que caben se juntan en
 //! una imagen. Quieta es una capa más; cuando llegan mensajes, la GPU sólo
 //! desplaza esa imagen. Por muy rápido que vaya el chat, se prepara como mucho

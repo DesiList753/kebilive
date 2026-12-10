@@ -160,7 +160,7 @@ pub struct MainView {
     /// Pantallas conectadas en la última comprobación (`sync_displays`).
     displays_seen: Vec<u32>,
     clipboard: Option<Clip>,
-    /// Panel con el que se interactuó por última vez: decide qué copia ⌘C.
+    /// Panel con el que se interactuó por última vez: decide qué copia Ctrl+C.
     target: EditTarget,
     /// Cuentas atrás de todas las escenas y si se ven ahora mismo.
     countdowns_shown: HashMap<u64, bool>,
@@ -322,7 +322,7 @@ impl MainView {
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
         self.sync_displays(cx);
         let stats = self.engine.stats();
-        // Los dispositivos se consultan en segundo plano: AVFoundation puede
+        // Los dispositivos se consultan en segundo plano: el sistema puede
         // tardar mientras se conecta uno (Bluetooth, USB) y aquí congelaría la
         // ventana. Lo leído llega en el siguiente tick.
         let probed = self.device_probe.lock().take();
@@ -330,11 +330,9 @@ impl MainView {
         if !self.probing.swap(true, std::sync::atomic::Ordering::AcqRel) {
             let (engine, slot, probing) = (self.engine.clone(), self.device_probe.clone(), self.probing.clone());
             cx.background_spawn(async move {
-                crate::engine::sys::autoreleasepool(|| {
-                    // Sigue al micro elegido cuando se enchufa y vuelve al predeterminado si se desenchufa.
-                    engine.check_audio_devices();
-                    *slot.lock() = Some((devices::list_microphones(), devices::default_microphone()));
-                });
+                // Sigue al micro elegido cuando se enchufa y vuelve al predeterminado si se desenchufa.
+                engine.check_audio_devices();
+                *slot.lock() = Some((devices::list_microphones(), devices::default_microphone()));
                 probing.store(false, std::sync::atomic::Ordering::Release);
             })
             .detach();
@@ -641,8 +639,8 @@ impl MainView {
         cx.notify();
     }
 
-    /// Al cambiar las pantallas conectadas, pone al día las capturas: macOS da
-    /// otro id a la que se apaga y vuelve, y se reconoce por su UUID. Las de
+    /// Al cambiar las pantallas conectadas, pone al día las capturas: el sistema
+    /// da otro id a la que se apaga y vuelve, y se reconoce por su UUID. Las de
     /// antes, sin UUID, lo toman de la pantalla que tienen si está conectada.
     /// No es una edición: no deja paso de deshacer.
     fn sync_displays(&mut self, cx: &mut Context<Self>) {
@@ -709,7 +707,7 @@ impl MainView {
         self.clipboard.is_some()
     }
 
-    /// ⌘C: la fuente seleccionada si se estaba trabajando con fuentes; si no, la escena activa.
+    /// Ctrl+C: la fuente seleccionada si se estaba trabajando con fuentes; si no, la escena activa.
     fn copy_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected.filter(|_| self.target == EditTarget::Sources) {
             Some(id) => self.copy_source(id, window, cx),
@@ -734,7 +732,7 @@ impl MainView {
         cx.notify();
     }
 
-    /// ⌘V: una escena se pega tras la activa; una fuente, encima de todo en la escena activa.
+    /// Ctrl+V: una escena se pega tras la activa; una fuente, encima de todo en la escena activa.
     pub fn paste(&mut self, cx: &mut Context<Self>) {
         match self.clipboard.clone() {
             Some(Clip::Scene(scene)) => self.paste_scene(&scene, cx),
@@ -761,14 +759,14 @@ impl MainView {
         self.scene_changed(cx);
     }
 
-    /// Clic en una fila de escena: la activa y hace que ⌘C copie escenas.
+    /// Clic en una fila de escena: la activa y hace que Ctrl+C copie escenas.
     fn focus_scene(&mut self, id: u64, cx: &mut Context<Self>) {
         self.target = EditTarget::Scenes;
         self.select_scene(id, cx);
         cx.notify();
     }
 
-    /// Clic en una fila de fuente: la selecciona y hace que ⌘C copie fuentes.
+    /// Clic en una fila de fuente: la selecciona y hace que Ctrl+C copie fuentes.
     fn focus_source(&mut self, id: u64, cx: &mut Context<Self>) {
         self.target = EditTarget::Sources;
         self.selected = Some(id);
@@ -938,13 +936,6 @@ impl MainView {
         cx.refresh_windows();
     }
 
-    /// Ajustes → General: los avisos de macOS no salen en las capturas.
-    pub fn set_hide_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.config.hide_notifications = on;
-        self.engine.set_hide_notifications(on);
-        self.settings_changed(cx);
-    }
-
     /// Ajustes → General: buscar versiones nuevas de la app.
     pub fn set_check_updates(&mut self, on: bool, cx: &mut Context<Self>) {
         self.config.check_updates = on;
@@ -965,8 +956,8 @@ impl MainView {
         self.settings_changed(cx);
     }
 
-    /// El tap se crea al asignar el primer botón (y entonces macOS pide el
-    /// permiso de Accesibilidad); después sólo cambia qué botones captura.
+    /// El gancho del ratón se pone al asignar el primer botón; después sólo
+    /// cambia qué botones captura.
     fn apply_mouse_buttons(&mut self, cx: &mut Context<Self>) {
         let wanted = self.mouse_learning || !self.config.mouse_buttons.is_empty();
         // En los tests no se toca el ratón del sistema.
@@ -990,7 +981,7 @@ impl MainView {
         }
     }
 
-    /// Atajos ⌘1…⌘9.
+    /// Atajos Ctrl+1…Ctrl+9.
     fn select_scene_index(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(id) = self.config.scenes.get(index).map(|s| s.id) {
             self.select_scene(id, cx);
@@ -1257,7 +1248,7 @@ impl MainView {
 
     // ----- interacción con el preview (coordenadas de lienzo) -----
 
-    /// `crop_modifier` (⌥): las esquinas recortan en vez de escalar. Los
+    /// `crop_modifier` (Alt): las esquinas recortan en vez de escalar. Los
     /// tiradores laterales siempre recortan las fuentes que lo admiten.
     fn preview_mouse_down(&mut self, pos: (f32, f32), handle_radius: f32, crop_modifier: bool, cx: &mut Context<Self>) {
         self.target = EditTarget::Sources;
@@ -1438,39 +1429,10 @@ impl MainView {
     }
 
     /// Abre `live_pages` en el navegador predeterminado, una pestaña por página.
-    #[cfg(windows)]
     fn open_live_pages(&self, _window: &mut Window, cx: &mut Context<Self>) {
         for page in self.live_pages(cx) {
             cx.open_url(&page);
         }
-    }
-
-    /// Abre `live_pages` en una ventana nueva de Helium.
-    #[cfg(target_os = "macos")]
-    fn open_live_pages(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let pages = self.live_pages(cx);
-        if pages.is_empty() {
-            return;
-        }
-        let mut open = std::process::Command::new("/usr/bin/open");
-        // `-n`: con Helium ya abierto, `open` ignoraría los argumentos; Helium los pasa a su instancia.
-        open.args(["-n", "-a", "Helium", "--args", "--new-window"]).args(pages);
-        let opened = cx.background_spawn(async move { open.output() });
-        cx.spawn_in(window, async move |this, cx| {
-            let error = match opened.await {
-                Ok(out) if out.status.success() => return,
-                Ok(out) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
-                Err(e) => e.to_string(),
-            };
-            this.update_in(cx, |_, window, cx| {
-                window.push_notification(
-                    Notification::error(error).title(tr("No se pudo abrir Helium", "Couldn't open Helium")),
-                    cx,
-                );
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// Lo que conviene revisar antes de emitir: micrófono silenciado o sin
@@ -1609,7 +1571,7 @@ impl Shell {
             }),
             cx.observe(&meters, |_, _, cx| cx.notify()),
         ];
-        // Al cambiar de app con ⌘ pulsado no llega la suelta de la tecla.
+        // Al cambiar de ventana con Ctrl pulsado no llega la suelta de la tecla.
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             if !window.is_window_active() {
                 this.dock.update(cx, |dock, cx| dock.set_scene_hints(false, cx));
@@ -1622,7 +1584,7 @@ impl Shell {
             shell.update(cx, |s, cx| s.request_close(window, cx)).ok();
             false
         });
-        // El menú y ⌘Q también funcionan con el foco en un diálogo de ajustes.
+        // Ctrl+Q también funciona con el foco en un diálogo de ajustes.
         let shell = cx.weak_entity();
         App::on_action(cx, move |_: &super::Quit, cx| {
             let shell = shell.clone();
@@ -2176,7 +2138,6 @@ struct PreviewView {
     engine: Engine,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Último frame de cada lienzo ya convertido en imagen para pintarlo.
-    #[cfg(windows)]
     images: Vec<(Canvas, crate::engine::sys::PixelBuffer, std::sync::Arc<RenderImage>)>,
     #[cfg(test)]
     renders: usize,
@@ -2305,7 +2266,6 @@ impl PreviewView {
             main,
             engine,
             bounds: Rc::new(Cell::new(None)),
-            #[cfg(windows)]
             images: Vec::new(),
             #[cfg(test)]
             renders: 0,
@@ -2313,9 +2273,8 @@ impl PreviewView {
         }
     }
 
-    /// Los frames del preview como imágenes de GPUI. En Windows GPUI no pinta
-    /// texturas ajenas: el frame se baja de la GPU y se le entrega en memoria.
-    #[cfg(windows)]
+    /// Los frames del preview como imágenes de GPUI. GPUI no pinta texturas
+    /// ajenas: el frame se baja de la GPU y se le entrega en memoria.
     fn frame_images(
         &mut self,
         frames: &[(Canvas, crate::engine::sys::PixelBuffer)],
@@ -2460,7 +2419,7 @@ impl PreviewView {
 }
 
 impl Render for PreviewView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         {
             self.renders += 1;
@@ -2472,12 +2431,11 @@ impl Render for PreviewView {
                 eprintln!("[ui] preview render {n}");
             }
         }
-        #[cfg(windows)]
         let frames = {
             let shown = self.main.read(cx).shown_canvas_sizes();
             let frames: ArrayVec<(Canvas, crate::engine::sys::PixelBuffer), 2> =
                 shown.iter().filter_map(|(c, _)| Some((*c, self.engine.preview_frame(*c)?))).collect();
-            self.frame_images(&frames, _window)
+            self.frame_images(&frames, window)
         };
         let m = self.main.read(cx);
         let editing = m.editing_canvas();
@@ -2489,9 +2447,6 @@ impl Render for PreviewView {
         });
         let empty = m.config.active_scene().sources.is_empty();
         self.engine.preview_seen();
-        #[cfg(target_os = "macos")]
-        let frames: ArrayVec<(Canvas, crate::engine::sys::PixelBuffer), 2> =
-            canvases.iter().filter_map(|(c, _)| Some((*c, self.engine.preview_frame(*c)?))).collect();
         let hide_chat = self.hide_chat_buttons(cx);
         let twitch_marks = self.twitch_marks(cx);
         let muted = cx.theme().muted_foreground;
@@ -2558,9 +2513,6 @@ impl Render for PreviewView {
                             move |_, rects, window, cx| {
                                 for (canvas, rect) in &rects {
                                     if let Some((_, frame)) = frames.iter().find(|(c, _)| c == canvas) {
-                                        #[cfg(target_os = "macos")]
-                                        window.paint_surface(*rect, frame.0.clone());
-                                        #[cfg(windows)]
                                         let _ = window.paint_image(*rect, *rect, Corners::default(), frame.clone(), 0, false);
                                     }
                                 }
@@ -2662,7 +2614,7 @@ struct Dock {
     /// Señal en el micrófono y en el audio del sistema, y si el micro llega
     /// saturado, al último repintado.
     live: (bool, bool, bool),
-    /// ⌘ pulsado: las escenas muestran su atajo (⌘1…⌘9).
+    /// Ctrl pulsado: las escenas muestran su atajo (Ctrl+1…Ctrl+9).
     scene_hints: bool,
     /// Botón de emisión: cuánto lleva pulsado (ver `Hold`).
     hold: Hold,
@@ -3586,25 +3538,14 @@ impl Dock {
                                             .text_color(palette::live())
                                             .child(tr("satura", "clipping"))
                                             .tooltip(|window, cx| {
-                                                Tooltip::new(if cfg!(windows) {
-                                                    tr(
-                                                        "La señal ya llega recortada del micrófono o de la interfaz. \
-                                                         Baja su ganancia de entrada (o el volumen de entrada en \
-                                                         Configuración → Sistema → Sonido) hasta que deje de aparecer.",
-                                                        "The signal is already clipped when it leaves the microphone \
-                                                         or the interface. Lower its input gain (or the input volume \
-                                                         in Settings → System → Sound) until this goes away.",
-                                                    )
-                                                } else {
-                                                    tr(
-                                                        "La señal ya llega recortada del micrófono o de la interfaz. \
-                                                         Baja su ganancia de entrada (o el volumen de entrada en \
-                                                         Ajustes del Sistema → Sonido) hasta que deje de aparecer.",
-                                                        "The signal is already clipped when it leaves the microphone \
-                                                         or the interface. Lower its input gain (or the input volume \
-                                                         in System Settings → Sound) until this goes away.",
-                                                    )
-                                                })
+                                                Tooltip::new(tr(
+                                                    "La señal ya llega recortada del micrófono o de la interfaz. \
+                                                     Baja su ganancia de entrada (o el volumen de entrada en \
+                                                     Configuración → Sistema → Sonido) hasta que deje de aparecer.",
+                                                    "The signal is already clipped when it leaves the microphone \
+                                                     or the interface. Lower its input gain (or the input volume \
+                                                     in Settings → System → Sound) until this goes away.",
+                                                ))
                                                 .build(window, cx)
                                             }),
                                     )
@@ -3664,15 +3605,12 @@ impl Dock {
             .child(channel(
                 "mute-system",
                 tr("Audio del sistema", "System audio"),
-                // No hay dispositivo que elegir: se captura la mezcla de todo el Mac.
+                // No hay dispositivo que elegir: se captura la mezcla de todo el PC.
                 div()
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .truncate()
-                    .child(tr(
-                        if cfg!(windows) { "Todo lo que suena en el PC" } else { "Todo lo que suena en el Mac (excepto Midulive)" },
-                        if cfg!(windows) { "Everything playing on the PC" } else { "Everything playing on the Mac (except Midulive)" },
-                    ))
+                    .child(tr("Todo lo que suena en el PC", "Everything playing on the PC"))
                     .into_any_element(),
                 audio.system_enabled,
                 audio.system_muted,

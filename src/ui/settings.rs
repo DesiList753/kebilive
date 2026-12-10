@@ -111,11 +111,9 @@ fn section_lead(ix: usize) -> &'static str {
         0 => tr("Adónde va el directo y con qué clave.", "Where your stream goes, and with which key."),
         1 => tr("Cómo se codifican el vídeo y el audio de la emisión.", "How the stream's video and audio are encoded."),
         2 => tr("Resolución, fotogramas y lienzo vertical.", "Resolution, frame rate and the vertical canvas."),
-        3 if cfg!(windows) => tr("Micrófono y sonido del PC.", "Microphone and PC sound."),
-        3 => tr("Micrófono y sonido del Mac.", "Microphone and Mac sound."),
+        3 => tr("Micrófono y sonido del PC.", "Microphone and PC sound."),
         4 => tr("Dónde y con qué calidad se guardan las grabaciones.", "Where recordings go, and at what quality."),
-        _ if cfg!(windows) => tr("Idioma, actualizaciones y botones del ratón.", "Language, updates and mouse buttons."),
-        _ => tr("Idioma, notificaciones y botones del ratón.", "Language, notifications and mouse buttons."),
+        _ => tr("Idioma, actualizaciones y botones del ratón.", "Language, updates and mouse buttons."),
     }
 }
 
@@ -650,9 +648,9 @@ fn twitch_block(ix: usize, dest: &Destination, main: &Entity<MainView>, m: &Main
                 .child(Switch::new(("enhanced", ix)).small().checked(dest.enhanced).on_change(set_twitch(&main, id, TwitchOption::Enhanced))),
         )
         .child(hint(tr(
-            "Midulive codifica aquí las calidades que pide Twitch (en el Media Engine, sin CPU) y las envía juntas: \
+            "Midulive codifica aquí las calidades que pide Twitch (con el codificador de la tarjeta gráfica, sin CPU) y las envía juntas: \
              tus espectadores eligen calidad sin depender de la transcodificación de Twitch.",
-            "Midulive encodes the qualities Twitch asks for here (on the Media Engine, no CPU) and sends them \
+            "Midulive encodes the qualities Twitch asks for here (on the graphics card's encoder, no CPU) and sends them \
              together: your viewers pick a quality without relying on Twitch transcoding.",
         )))
         .when(dest.enhanced, |el| {
@@ -800,16 +798,8 @@ impl SettingsView {
                 )
                 .child(footnote(
                     tr(
-                        if cfg!(windows) {
-                            "Las claves se guardan sólo en este PC, en la carpeta de tu usuario."
-                        } else {
-                            "Las claves se guardan sólo en este Mac (archivo con permisos 600)."
-                        },
-                        if cfg!(windows) {
-                            "Keys are stored only on this PC, in your user folder."
-                        } else {
-                            "Keys are stored only on this Mac (file with 600 permissions)."
-                        },
+                        "Las claves se guardan sólo en este PC, en la carpeta de tu usuario.",
+                        "Keys are stored only on this PC, in your user folder.",
                     ),
                     cx,
                 )),
@@ -1300,20 +1290,12 @@ impl SettingsView {
                 cx,
             ))
             .child(group(
-                if cfg!(windows) { tr("Sonido del PC", "PC sound") } else { tr("Sonido del Mac", "Mac sound") },
+                tr("Sonido del PC", "PC sound"),
                 [row(
                     tr("Audio del sistema", "System audio"),
                     Some(tr(
-                        if cfg!(windows) {
-                            "Captura lo que suena por la salida de audio predeterminada del PC, también las fuentes de navegador (como las alertas)."
-                        } else {
-                            "Captura lo que suena en el Mac (requiere el permiso de grabación de pantalla). El audio de Midulive se excluye."
-                        },
-                        if cfg!(windows) {
-                            "Captures what plays through the PC's default audio output, browser sources (like alerts) included."
-                        } else {
-                            "Captures what plays on the Mac (needs the screen recording permission). Midulive's own audio is left out."
-                        },
+                        "Captura lo que suena por la salida de audio predeterminada del PC, también las fuentes de navegador (como las alertas).",
+                        "Captures what plays through the PC's default audio output, browser sources (like alerts) included.",
                     )),
                     Switch::new("system-enabled").checked(audio.system_enabled).on_change(on(main, |m, on: &bool, _, cx| {
                         m.config.audio.system_enabled = *on;
@@ -1356,7 +1338,7 @@ impl SettingsView {
                 .detach();
             },
         ));
-        let reveal = Button::new("reveal-dir").ghost().small().icon(IconName::FolderOpen).tooltip(if cfg!(windows) { tr("Abrir en el Explorador", "Open in Explorer") } else { tr("Abrir en Finder", "Open in Finder") }).on_click(
+        let reveal = Button::new("reveal-dir").ghost().small().icon(IconName::FolderOpen).tooltip(tr("Abrir en el Explorador", "Open in Explorer")).on_click(
             on(&main, |m, _: &ClickEvent, _, cx| cx.open_with_system(std::path::Path::new(&m.config.output.record_dir))),
         );
         let app: &App = cx;
@@ -1524,54 +1506,30 @@ impl SettingsView {
         let missing_permission = (learning || !bindings.is_empty()) && !::platform::input::has_permission();
         let language = m.config.ui.language;
         let languages = crate::i18n::Language::ALL.iter().map(|l| (l.label().to_string(), *l)).collect();
-        let hide_notifications = m.config.hide_notifications;
         let check_updates = m.config.check_updates;
         v_flex()
             .gap_6()
             .child(group(
                 tr("Aplicación", "App"),
                 [
-                    Some(row(
+                    row(
                         tr("Idioma", "Language"),
                         None,
                         choice("language", main, languages, language, false, |m, l, cx| m.set_language(l, cx)),
                         cx,
-                    )),
-                    // Windows no deja apartar de una captura los avisos de otras apps.
-                    cfg!(target_os = "macos").then(|| {
-                        row(
-                            tr("Ocultar las notificaciones", "Hide notifications"),
-                            Some(tr(
-                                "Los avisos de macOS no salen en el directo ni en las grabaciones al capturar la pantalla. Tú los sigues viendo.",
-                                "macOS notifications stay out of your stream and recordings when you capture the screen. You still see them.",
-                            )),
-                            Switch::new("hide-notifications")
-                                .checked(hide_notifications)
-                                .on_change(on(main, |m, on: &bool, _, cx| m.set_hide_notifications(*on, cx))),
-                            cx,
-                        )
-                    }),
-                    Some(row(
+                    ),
+                    row(
                         tr("Buscar actualizaciones", "Check for updates"),
-                        Some(if cfg!(windows) {
-                            tr(
-                                "Al abrir la app y cada 6 horas. Si hay una versión nueva, sale un botón arriba a la derecha que abre su página para descargarla.",
-                                "When the app opens and every 6 hours. If there's a new version, a button at the top right opens its page so you can download it.",
-                            )
-                        } else {
-                            tr(
-                                "Al abrir la app y cada 6 horas. Si hay una versión nueva, sale un botón para instalarla arriba a la derecha; nunca se instala sola.",
-                                "When the app opens and every 6 hours. If there's a new version, a button to install it shows up at the top right; it never installs on its own.",
-                            )
-                        }),
+                        Some(tr(
+                            "Al abrir la app y cada 6 horas. Si hay una versión nueva, sale un botón arriba a la derecha que abre su página para descargarla.",
+                            "When the app opens and every 6 hours. If there's a new version, a button at the top right opens its page so you can download it.",
+                        )),
                         Switch::new("check-updates")
                             .checked(check_updates)
                             .on_change(on(main, |m, on: &bool, _, cx| m.set_check_updates(*on, cx))),
                         cx,
-                    )),
-                ]
-                .into_iter()
-                .flatten(),
+                    ),
+                ],
                 cx,
             ))
             .child(
@@ -1627,7 +1585,7 @@ impl SettingsView {
     }
 }
 
-/// Nombre de un botón del ratón por su `buttonNumber` de macOS.
+/// Nombre de un botón del ratón por su número (ver `MouseBinding::button`).
 fn mouse_button_name(button: i64) -> String {
     match button {
         2 => tr("Rueda (clic central)", "Wheel (middle click)").into(),

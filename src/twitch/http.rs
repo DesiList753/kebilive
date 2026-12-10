@@ -124,17 +124,6 @@ pub fn request(method: &str, url: &str, headers: &[(&str, &str)], body: Body) ->
     fetch(method, url, headers, body, MAX_RESPONSE, &mut |_, _| {})
 }
 
-/// Descarga grande (p. ej. una versión nueva de la app) de hasta `max` bytes.
-/// `progress(recibido, total)` se llama tras cada lectura del cuerpo final (el
-/// de después de las redirecciones); `total` es `None` si el servidor no lo dice.
-pub fn download_with_progress(url: &str, max: usize, progress: &mut dyn FnMut(usize, Option<usize>)) -> Result<Vec<u8>> {
-    let resp = fetch("GET", url, &[], Body::None, max, progress)?;
-    if !resp.ok() {
-        bail!("{}", trf!("Descarga fallida ({}): {url}", "Download failed ({}): {url}", resp.status));
-    }
-    Ok(resp.body)
-}
-
 fn fetch(
     method: &str,
     url: &str,

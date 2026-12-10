@@ -109,7 +109,7 @@ fn stream_shortcut_starts_and_stops_the_broadcast(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);
-        cx.bind_keys([gpui_kit::KeyBinding::new("cmd-shift-s", super::ToggleStream, None)]);
+        cx.bind_keys([gpui_kit::KeyBinding::new("ctrl-shift-s", super::ToggleStream, None)]);
     });
     let (mut config, _) = config_with_box();
     config.video.width = 640;
@@ -135,10 +135,10 @@ fn stream_shortcut_starts_and_stops_the_broadcast(cx: &mut TestAppContext) {
     .unwrap();
 
     let mut cx = VisualTestContext::from_window(handle, cx);
-    cx.simulate_keystrokes("cmd-shift-s");
-    main.read_with(&cx, |m, _| assert!(m.engine.is_streaming(), "⇧⌘S debe iniciar la transmisión"));
-    cx.simulate_keystrokes("cmd-shift-s");
-    main.read_with(&cx, |m, _| assert!(!m.engine.is_streaming(), "⇧⌘S de nuevo la detiene"));
+    cx.simulate_keystrokes("ctrl-shift-s");
+    main.read_with(&cx, |m, _| assert!(m.engine.is_streaming(), "Ctrl+Mayús+S debe iniciar la transmisión"));
+    cx.simulate_keystrokes("ctrl-shift-s");
+    main.read_with(&cx, |m, _| assert!(!m.engine.is_streaming(), "Ctrl+Mayús+S de nuevo la detiene"));
     main.update(&mut cx, |m, _| m.engine.shutdown());
 }
 
@@ -302,11 +302,8 @@ fn the_cached_title_bar_keeps_its_window_controls(cx: &mut TestAppContext) {
         draw(&mut cx);
         let middle = cx.window_control_at(point(px(width / 2.), y));
         assert_eq!(middle, Some(WindowControlArea::Drag), "frame {frame}: la barra arrastra la ventana");
-        // gpui-component sólo dibuja los botones en Windows (en macOS son los semáforos del sistema).
-        if cfg!(windows) {
-            let corner = cx.window_control_at(point(px(width - 8.), y));
-            assert_eq!(corner, Some(WindowControlArea::Close), "frame {frame}: el botón de cerrar");
-        }
+        let corner = cx.window_control_at(point(px(width - 8.), y));
+        assert_eq!(corner, Some(WindowControlArea::Close), "frame {frame}: el botón de cerrar");
     }
     main.update(&mut cx, |m, _| m.engine.shutdown());
 }

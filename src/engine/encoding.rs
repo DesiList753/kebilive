@@ -18,7 +18,7 @@ pub struct VideoEncoderConfig {
     pub rate_control: RateControl,
     /// `true` en directo (baja latencia); `false` en grabación local (más margen de calidad).
     pub real_time: bool,
-    /// Calidad constante (0.0..=1.0) en VideoToolbox: cuando se indica, reemplaza
+    /// Calidad constante (0.0..=1.0) del codificador: cuando se indica, reemplaza
     /// CBR/ABR para mantener un QP bajo constante incluso en pantallas estáticas.
     pub quality: Option<f32>,
 }

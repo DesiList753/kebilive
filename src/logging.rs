@@ -1,8 +1,8 @@
-//! Registro de la app: stderr y `~/Library/Logs/Midulive/midulive.log`.
+//! Registro de la app: stderr y `%LOCALAPPDATA%\Midulive\Logs\midulive.log`.
 //!
-//! Abierta desde el Finder, la app no tiene terminal: sin el archivo, una
-//! reconexión, un fallo del codificador o un pánico (que en release cierra la
-//! app) no dejarían rastro para saber qué pasó en un directo.
+//! Abierta desde el menú Inicio o el Explorador, la app no tiene consola: sin
+//! el archivo, una reconexión, un fallo del codificador o un pánico (que en
+//! release cierra la app) no dejarían rastro para saber qué pasó en un directo.
 //!
 //! Quien registra nunca espera al disco: la línea va a una cola acotada que
 //! vacía un hilo propio (si se llena, se descarta). El pánico se escribe en el
@@ -31,7 +31,7 @@ static PENDING: OnceLock<Receiver<String>> = OnceLock::new();
 
 impl log::Log for Logger {
     fn enabled(&self, meta: &log::Metadata) -> bool {
-        // Lo informativo, sólo de la app y de su capa sobre macOS (`platform`).
+        // Lo informativo, sólo de la app y de su capa de sistema (`platform`).
         meta.level() <= log::Level::Warn || ["midulive", "platform"].iter().any(|t| meta.target().starts_with(t))
     }
 
@@ -61,10 +61,7 @@ fn log_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("MIDULIVE_LOG_DIR") {
         return Some(PathBuf::from(dir));
     }
-    #[cfg(target_os = "macos")]
-    return Some(dirs::home_dir()?.join("Library/Logs/Midulive"));
     // `%LOCALAPPDATA%\Midulive\Logs`.
-    #[cfg(windows)]
     Some(dirs::data_local_dir()?.join("Midulive").join("Logs"))
 }
 

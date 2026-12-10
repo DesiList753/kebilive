@@ -55,7 +55,7 @@ pub fn cpu_time_secs() -> f64 {
     filetime_secs(kernel) + filetime_secs(user)
 }
 
-/// Clase de prioridad de un hilo (los mismos niveles que la QoS de macOS).
+/// Clase de prioridad de un hilo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreadQos {
     /// Plazos de cada frame o bloque de audio.
@@ -98,7 +98,7 @@ pub fn system_memory() -> Option<(u64, u64)> {
 }
 
 /// Si está activado el ahorro de energía (el «ahorro de batería» de Windows 10):
-/// como el modo de bajo consumo de macOS, frena la CPU, la GPU y lo que corre en
+/// frena la CPU, la GPU y lo que corre en
 /// segundo plano. En Windows 11 puede estar activado también con el cargador.
 pub fn energy_saver_on() -> bool {
     let mut status = SYSTEM_POWER_STATUS::default();

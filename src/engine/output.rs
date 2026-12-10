@@ -326,7 +326,7 @@ impl Broadcaster {
     }
 
     /// Añade las cabeceras que aún no tiene: las que llegaron mientras se
-    /// instalaba (VideoToolbox no repite la de un códec que no cambia).
+    /// instalaba (el codificador no repite la de un códec que no cambia).
     pub fn adopt_headers(&self, headers: &Headers) {
         let missing: Vec<MediaPacket> = {
             let own = self.headers.lock();

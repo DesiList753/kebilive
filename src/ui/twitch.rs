@@ -1155,7 +1155,7 @@ pub fn settings_block(twitch: &Entity<Twitch>, main: &Entity<MainView>, cx: &App
                     h_flex()
                         .gap_3()
                         .child(div().text_xs().text_color(muted).child(tr("Si te lo pide, introduce el código:", "If asked, enter the code:")))
-                        .child(div().text_lg().font_bold().font_family(if cfg!(windows) { "Consolas" } else { "Menlo" }).child(code.clone())),
+                        .child(div().text_lg().font_bold().font_family("Consolas").child(code.clone())),
                 )
                 .child(
                     h_flex()

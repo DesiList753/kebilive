@@ -254,9 +254,9 @@ impl Destination {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EncoderKind {
-    /// H.264 por hardware (VideoToolbox, Apple Silicon / Intel QSV).
+    /// H.264 por hardware: el codificador de la GPU (NVENC, AMF o Quick Sync).
     H264Hardware,
-    /// H.264 por software (VideoToolbox, sin aceleración).
+    /// H.264 por software, en la CPU.
     H264Software,
     /// HEVC por hardware (Enhanced RTMP; sólo algunas plataformas).
     HevcHardware,
@@ -268,12 +268,9 @@ impl EncoderKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            EncoderKind::H264Hardware if cfg!(windows) => "H.264 (GPU)",
-            EncoderKind::H264Software if cfg!(windows) => "H.264 (software)",
-            EncoderKind::HevcHardware if cfg!(windows) => "HEVC (GPU, Enhanced RTMP)",
-            EncoderKind::H264Hardware => "Apple VT H.264 (hardware)",
-            EncoderKind::H264Software => "Apple VT H.264 (software)",
-            EncoderKind::HevcHardware => "Apple VT HEVC (hardware, Enhanced RTMP)",
+            EncoderKind::H264Hardware => "H.264 (GPU)",
+            EncoderKind::H264Software => "H.264 (software)",
+            EncoderKind::HevcHardware => "HEVC (GPU, Enhanced RTMP)",
         }
     }
 
@@ -341,7 +338,7 @@ impl RecordQuality {
         }
     }
 
-    /// Calidad constante de VideoToolbox (`kVTCompressionPropertyKey_Quality`, 0..1)
+    /// Calidad constante del codificador (`CODECAPI_AVEncCommonQuality`, 0..1)
     /// para grabación local: mantiene QP bajo desde el primer fotograma clave.
     /// `None` cuando reutiliza el codificador de emisión.
     pub fn vt_quality(self) -> Option<f32> {
@@ -551,7 +548,7 @@ impl Default for OutputSettings {
 }
 
 /// El AAC de Windows (Media Foundation) no pasa de 192 kbps.
-pub const AUDIO_BITRATES: &[u32] = if cfg!(windows) { &[96, 128, 160, 192] } else { &[96, 128, 160, 192, 256] };
+pub const AUDIO_BITRATES: &[u32] = &[96, 128, 160, 192];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -906,9 +903,8 @@ impl BrowserSource {
         if url.is_empty() {
             return None;
         }
-        // En Windows, también `C:\carpeta\overlay.html`.
-        let drive = cfg!(windows)
-            && matches!(url.as_bytes(), [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic());
+        // También `C:\carpeta\overlay.html`.
+        let drive = matches!(url.as_bytes(), [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic());
         if url.starts_with('/') || url.starts_with('~') || drive {
             let path = if let Some(rest) = url.strip_prefix("~/") {
                 dirs::home_dir()?.join(rest).to_string_lossy().to_string()
@@ -916,7 +912,7 @@ impl BrowserSource {
                 url.to_string()
             };
             // Las rutas de Windows (`C:\…`) van con barras normales y una más delante.
-            let path = if cfg!(windows) { path.replace('\\', "/") } else { path };
+            let path = path.replace('\\', "/");
             let root = if path.starts_with('/') { "" } else { "/" };
             return Some(format!("file://{root}{path}"));
         }
@@ -953,9 +949,9 @@ impl Mask {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Effects {
-    /// Recorta a la persona con Vision (sin croma).
+    /// Recorta a la persona con Windows ML (sin croma).
     pub remove_background: bool,
-    /// Recorte más ligero: la mitad de CPU a cambio de bordes algo peores.
+    /// Recorte más ligero. En Windows hay un solo modelo y no cambia nada.
     pub fast_cutout: bool,
     pub mask: Mask,
     /// Radio de las esquinas redondeadas, en píxeles de lienzo.
@@ -1668,9 +1664,6 @@ pub struct Config {
     /// Botones extra del ratón asignados en Ajustes → Ratón. Funcionan aunque
     /// la app esté en segundo plano (con el permiso de Accesibilidad).
     pub mouse_buttons: Vec<MouseBinding>,
-    /// Los avisos de macOS no salen en las capturas de pantalla ni en el audio
-    /// del sistema (Ajustes → General). Activado por defecto.
-    pub hide_notifications: bool,
     /// Buscar versiones nuevas al abrir la app y cada pocas horas (Ajustes →
     /// General). Activado por defecto; sólo se instalan al pedirlo.
     pub check_updates: bool,
@@ -1689,7 +1682,7 @@ fn version_before_whats_new() -> String {
 /// Un botón extra del ratón y lo que hace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MouseBinding {
-    /// `buttonNumber` de macOS: 2 es la rueda, 3 y 4 los laterales.
+    /// Número del botón: 2 es la rueda, 3 el lateral de atrás y 4 el de adelante.
     pub button: i64,
     pub action: MouseAction,
 }
@@ -1789,7 +1782,6 @@ impl Default for Config {
             youtube: None,
             youtube_client: YouTubeClient::default(),
             mouse_buttons: Vec::new(),
-            hide_notifications: true,
             check_updates: true,
             // Un perfil nuevo no tiene novedades que contar.
             last_version: env!("CARGO_PKG_VERSION").into(),
@@ -1889,8 +1881,8 @@ impl Config {
         self.output.video_bitrate_kbps = self.output.video_bitrate_kbps.clamp(200, 150_000);
         self.output.keyframe_interval_sec = self.output.keyframe_interval_sec.clamp(1, 30);
         if !AUDIO_BITRATES.contains(&self.output.audio_bitrate_kbps) {
-            // Los 256 kbps de macOS se quedan en el máximo de Windows.
-            self.output.audio_bitrate_kbps = if cfg!(windows) && self.output.audio_bitrate_kbps == 256 { 192 } else { 160 };
+            // Los 256 kbps de la versión de macOS se quedan en el máximo de Windows.
+            self.output.audio_bitrate_kbps = if self.output.audio_bitrate_kbps == 256 { 192 } else { 160 };
         }
         self.audio.mic_volume = finite_clamp(self.audio.mic_volume, 1.0, 0.0, 2.0);
         self.audio.system_volume = finite_clamp(self.audio.system_volume, 1.0, 0.0, 2.0);
@@ -1998,7 +1990,7 @@ impl Config {
         self.update_chat_defaults();
     }
 
-    /// Guarda de forma atómica y con permisos 0600 (contiene claves de emisión).
+    /// Guarda de forma atómica (contiene claves de emisión).
     pub fn save(&self) -> std::io::Result<()> {
         self.save_seq(next_save_seq())
     }
@@ -2006,8 +1998,6 @@ impl Config {
     /// Guarda sólo si ningún estado posterior (`seq` mayor) se ha guardado ya en la misma ruta.
     pub fn save_seq(&self, seq: u64) -> std::io::Result<()> {
         use std::io::Write;
-        #[cfg(unix)]
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         // Un guardado de fondo y el de salir pueden coincidir: con el mismo
         // temporal, uno truncaría el que el otro está a punto de renombrar, o un
         // clon antiguo en segundo plano pisaría uno más reciente.
@@ -2023,15 +2013,9 @@ impl Config {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        // Sólo para el usuario: guarda claves de emisión. En Windows ya lo es la
+        // Sólo para el usuario, porque guarda claves de emisión: ya lo es la
         // carpeta de datos del usuario, por sus permisos heredados.
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options.open(&tmp)?;
-        #[cfg(unix)]
-        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(&tmp)?;
         file.write_all(&data)?;
         file.sync_all()?;
         std::fs::rename(&tmp, &path)?;
@@ -2476,7 +2460,6 @@ mod canvas_tests {
         let config: Config = serde_json::from_str("{}").unwrap();
         assert_eq!(config.transition, TransitionSettings::default());
         assert!(!config.vertical.enabled && config.output.dynamic_bitrate);
-        assert!(config.hide_notifications, "los avisos se ocultan por defecto, también en configuraciones de antes");
         assert!(config.check_updates, "se buscan versiones nuevas por defecto");
         assert_eq!(config.last_version, "0.4.0", "un perfil de antes viene de la 0.4.0 o de una anterior");
         assert_eq!(Config::default().last_version, env!("CARGO_PKG_VERSION"), "uno nuevo, de esta");
@@ -2490,7 +2473,6 @@ mod canvas_tests {
         assert_eq!(url("http://localhost:3000"), Some("http://localhost:3000".into()));
         assert_eq!(url("/Users/yo/overlay.html"), Some("file:///Users/yo/overlay.html".into()));
         assert!(url("~/overlay.html").unwrap().starts_with("file:///"));
-        #[cfg(windows)]
         assert_eq!(url(r"C:\Users\yo\overlay.html"), Some("file:///C:/Users/yo/overlay.html".into()));
     }
 
@@ -2615,7 +2597,7 @@ mod countdown_tests {
         }
         assert_eq!(normalized(100), 160, "uno que no está en la lista");
         // El AAC de Windows no llega a 256: se queda en su máximo, sin decir que va a 256.
-        assert_eq!(normalized(256), if cfg!(windows) { 192 } else { 256 });
+        assert_eq!(normalized(256), 192);
     }
 
     #[core::prelude::v1::test]

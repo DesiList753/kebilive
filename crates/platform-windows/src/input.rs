@@ -6,9 +6,9 @@
 //! adelante. Por el gancho pasa todo el ratón del sistema, así que sólo está
 //! puesto mientras hay botones asignados o se está aprendiendo uno.
 //!
-//! Los botones se numeran como en macOS para que la configuración sirva en los
-//! dos sistemas: 2 es la rueda, 3 el lateral de atrás y 4 el de adelante. El
-//! izquierdo y el derecho nunca se capturan.
+//! Los botones se numeran como los guarda la configuración: 2 es la rueda, 3
+//! el lateral de atrás y 4 el de adelante. El izquierdo y el derecho nunca se
+//! capturan.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, Once};
@@ -188,7 +188,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn numbers_buttons_like_macos() {
+    fn numbers_buttons_like_the_config() {
         assert_eq!(button_of(WM_MBUTTONDOWN, 0), Some((2, true)));
         assert_eq!(button_of(WM_MBUTTONUP, 0), Some((2, false)));
         assert_eq!(button_of(WM_XBUTTONDOWN, 1 << 16), Some((3, true)));

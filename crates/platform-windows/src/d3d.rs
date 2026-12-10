@@ -382,7 +382,7 @@ float4 sample_filtered(float2 uv) {
     return sum;
 }
 
-// Máscara de la persona con contraste, como en macOS: lo que el modelo ve a
+// Máscara de la persona con contraste: lo que el modelo ve a
 // medias (fondo que asoma, objetos dudosos) desaparece y el borde se afila sin
 // perder el antialias. Cubre la imagen entera: se muestrea con sus mismas UV.
 float matte(float2 uv) {

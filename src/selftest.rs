@@ -4,7 +4,6 @@
 //! [--resync] resincroniza dos veces durante la emisión de prueba.
 //! [--chat MS] añade la fuente «Chat» con un mensaje cada MS milisegundos (0 = sin mensajes).
 //! [--browser URL] [--effects] [--remove-bg] [--vertical] [--transition] [--snapshot RUTA.png]
-//! [--show-notifications] captura la pantalla sin ocultar los avisos de macOS.
 
 use crate::config::{Config, Destination, EncoderKind, Platform, Scene, Source, SourceKind};
 use crate::engine::Engine;
@@ -26,8 +25,6 @@ pub fn run(args: &[String]) -> i32 {
     config.output.record_dir = std::env::temp_dir().join("midulive-selftest").to_string_lossy().to_string();
     config.audio.mic_enabled = false;
     config.audio.system_enabled = false;
-    // Para comparar el coste de ocultar los avisos de macOS en la captura.
-    config.hide_notifications = !args.iter().any(|a| a == "--show-notifications");
     if args.iter().any(|a| a == "--hevc") {
         config.output.encoder = EncoderKind::HevcHardware;
     }
@@ -103,7 +100,7 @@ pub fn run(args: &[String]) -> i32 {
         return 0;
     }
     if args.iter().any(|a| a == "--display") {
-        // La pantalla pedida o la primera que ofrezca ScreenCaptureKit (puede no
+        // La pantalla pedida o la primera que ofrezca el sistema (puede no
         // estar la principal: dormida o apagada).
         use crate::engine::devices;
         let display_id = args.iter().position(|a| a == "--display-id").and_then(|i| args.get(i + 1)?.parse().ok())
@@ -359,38 +356,28 @@ pub fn run(args: &[String]) -> i32 {
     0
 }
 
-/// Guarda un frame (NV12 o BGRA) como PNG.
+/// Guarda un frame BGRA como PNG.
 fn save_png(frame: Option<crate::engine::sys::PixelBuffer>, path: &str) {
     let Some(frame) = frame else {
         eprintln!("sin frame para {path}");
         return;
     };
-    #[cfg(target_os = "macos")]
-    crate::engine::sys::autoreleasepool(|| {
-        match platform::ci::write_png(&frame, path) {
-            Ok(()) => println!("PNG {path}"),
-            Err(e) => eprintln!("no se pudo guardar {path}: {e}"),
-        }
-    });
-    #[cfg(windows)]
-    {
-        let (width, height) = (frame.width() as u32, frame.height() as u32);
-        // El lienzo ya compuesto es opaco: de BGRA a RGBA basta con cambiar el orden.
-        let saved = frame
-            .to_memory()
-            .filter(|frame| frame.format() == platform::frame::PixelFormat::Bgra)
-            .and_then(crate::engine::sys::PixelBuffer::into_bytes)
-            .map(|mut pixels| {
-                pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
-                pixels
-            })
-            .and_then(|pixels| image::RgbaImage::from_raw(width, height, pixels))
-            .ok_or_else(|| "el frame no es BGRA".to_string())
-            .and_then(|image| image.save(path).map_err(|e| e.to_string()));
-        match saved {
-            Ok(()) => println!("PNG {path}"),
-            Err(e) => eprintln!("no se pudo guardar {path}: {e}"),
-        }
+    let (width, height) = (frame.width() as u32, frame.height() as u32);
+    // El lienzo ya compuesto es opaco: de BGRA a RGBA basta con cambiar el orden.
+    let saved = frame
+        .to_memory()
+        .filter(|frame| frame.format() == platform::frame::PixelFormat::Bgra)
+        .and_then(crate::engine::sys::PixelBuffer::into_bytes)
+        .map(|mut pixels| {
+            pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+            pixels
+        })
+        .and_then(|pixels| image::RgbaImage::from_raw(width, height, pixels))
+        .ok_or_else(|| "el frame no es BGRA".to_string())
+        .and_then(|image| image.save(path).map_err(|e| e.to_string()));
+    match saved {
+        Ok(()) => println!("PNG {path}"),
+        Err(e) => eprintln!("no se pudo guardar {path}: {e}"),
     }
 }
 

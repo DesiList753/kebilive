@@ -1,9 +1,8 @@
 name: Windows release
 
-# Las versiones salen del Mac del mantenedor (scripts/release.sh), que firma y
-# notariza la de macOS. La de Windows no lleva firma ni clave que guardar, así que
-# se compila aquí: al publicarse una release se le añaden el instalador, el zip y
-# sus SHA-256. A mano (Run workflow) se añade a una versión ya publicada.
+# Al publicarse una release se compila aquí y se le añaden el instalador, el zip
+# y sus SHA-256 (no llevan firma, así que no hay ninguna clave que guardar). A
+# mano (Run workflow) se añaden a una versión ya publicada o se reintenta.
 #
 # Necesita el secreto MIDULIVE_TWITCH_CLIENT_ID (el mismo de .env.local); los de
 # YouTube (MIDULIVE_YOUTUBE_CLIENT_ID y MIDULIVE_YOUTUBE_CLIENT_SECRET) son opcionales.

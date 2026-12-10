@@ -1248,9 +1248,9 @@ mod tests {
         let height = |cx: &mut VisualTestContext| cx.debug_bounds("chat-line-on-stream").unwrap().size.height;
         let normal = height(&mut cx);
         cx.simulate_keystrokes("secondary-+ secondary-= secondary-+");
-        assert!(height(&mut cx) > normal, "⌘+ agranda la letra");
+        assert!(height(&mut cx) > normal, "Ctrl++ agranda la letra");
         cx.simulate_keystrokes("secondary-- secondary-- secondary--");
-        assert_eq!(height(&mut cx), normal, "⌘- la reduce");
+        assert_eq!(height(&mut cx), normal, "Ctrl+- la reduce");
 
         // La X de la tarjeta, cuando el motor ya la ha colocado en el lienzo.
         let start = std::time::Instant::now();

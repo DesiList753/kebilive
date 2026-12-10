@@ -121,17 +121,10 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
                 this.update_in(cx, |m, window, cx| {
                     if !is_supported_video(&path) {
                         window.push_notification(
-                            Notification::warning(if cfg!(windows) {
-                                tr(
-                                    "Midulive reproduce MP4, MOV, M4V, MKV, WebM, AVI y WMV. Convierte el archivo a uno de esos formatos.",
-                                    "Midulive plays MP4, MOV, M4V, MKV, WebM, AVI and WMV. Convert the file to one of those formats.",
-                                )
-                            } else {
-                                tr(
-                                    "macOS sólo reproduce MP4, MOV y M4V. Convierte el archivo a uno de esos formatos.",
-                                    "macOS only plays MP4, MOV and M4V. Convert the file to one of those formats.",
-                                )
-                            })
+                            Notification::warning(tr(
+                                "Midulive reproduce MP4, MOV, M4V, MKV, WebM, AVI y WMV. Convierte el archivo a uno de esos formatos.",
+                                "Midulive plays MP4, MOV, M4V, MKV, WebM, AVI and WMV. Convert the file to one of those formats.",
+                            ))
                             .title(tr("Formato de vídeo no compatible", "Unsupported video format")),
                             cx,
                         );
@@ -178,12 +171,10 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
     }
 }
 
-/// Contenedores que sabe abrir el sistema: AVFoundation en macOS y Media Foundation en Windows, que además de
-/// los de la familia MP4 lee Matroska, WebM, AVI y ASF.
+/// Contenedores que sabe abrir Media Foundation: los de la familia MP4, Matroska, WebM, AVI y ASF.
 fn is_supported_video(path: &std::path::Path) -> bool {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2")
-        || (cfg!(windows) && matches!(ext.as_str(), "mkv" | "webm" | "avi" | "wmv" | "asf"))
+    matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2" | "mkv" | "webm" | "avi" | "wmv" | "asf")
 }
 
 /// Una pantalla tal y como se ofrece para elegirla.
@@ -206,7 +197,7 @@ impl ScreenOption {
     }
 }
 
-/// Pantallas con el nombre que les da macOS. Llamar en el hilo de UI.
+/// Pantallas con el nombre que les da Windows. Llamar en el hilo de UI.
 fn screen_options(displays: &[DisplayInfo]) -> Vec<ScreenOption> {
     label_screens(displays, &devices::display_names(), devices::main_display_id())
 }
@@ -231,9 +222,9 @@ fn label_screens(displays: &[DisplayInfo], names: &HashMap<u32, String>, main: u
             };
             let (w, h) = (d.width, d.height);
             let detail = if d.id == main {
-                trf!("{w}×{h} puntos · principal", "{w}×{h} points · main")
+                trf!("{w}×{h} píxeles · principal", "{w}×{h} pixels · main")
             } else {
-                trf!("{w}×{h} puntos", "{w}×{h} points")
+                trf!("{w}×{h} píxeles", "{w}×{h} pixels")
             };
             let uuid = (!d.uuid.is_empty()).then(|| d.uuid.clone());
             ScreenOption { id: d.id, uuid, title, detail }
@@ -1287,33 +1278,12 @@ impl SourceEditor {
                                         let on = *on;
                                         this.update_effects(|fx| fx.remove_background = on, cx);
                                     })),
-                            )
-                            // En Windows hay un solo modelo, ya ligero: no hay nada que elegir.
-                            .when(!cfg!(windows), |el| {
-                                el.child(
-                                    Switch::new("fx-fast-cutout")
-                                        .small()
-                                        .label(tr("Recorte rápido", "Fast cutout"))
-                                        .checked(fx.fast_cutout)
-                                        .disabled(!fx.remove_background)
-                                        .on_change(cx.listener(|this, on: &bool, _, cx| {
-                                            let on = *on;
-                                            this.update_effects(|fx| fx.fast_cutout = on, cx);
-                                        })),
-                                )
-                            }),
+                            ),
                     )
-                    .child(div().text_xs().text_color(muted).child(if cfg!(windows) {
-                        tr(
-                            "Windows recorta a la persona con IA en la tarjeta gráfica. Necesita Windows 11 al día.",
-                            "Windows cuts out the person with AI on the graphics card. Needs an up-to-date Windows 11.",
-                        )
-                    } else {
-                        tr(
-                            "Vision recorta a la persona en el Neural Engine. El recorte rápido gasta la mitad de CPU con bordes algo peores.",
-                            "Vision cuts out the person on the Neural Engine. Fast cutout uses half the CPU, with slightly rougher edges.",
-                        )
-                    })),
+                    .child(div().text_xs().text_color(muted).child(tr(
+                        "Windows recorta a la persona con IA en la tarjeta gráfica. Necesita Windows 11 al día.",
+                        "Windows cuts out the person with AI on the graphics card. Needs an up-to-date Windows 11.",
+                    ))),
                 app,
             ));
         }
@@ -1912,17 +1882,10 @@ impl Render for SourceEditor {
                             div()
                                 .text_xs()
                                 .text_color(muted)
-                                .child(if cfg!(windows) {
-                                    tr(
-                                        "En el preview: arrastra los tiradores laterales, o Alt + esquina.",
-                                        "In the preview: drag the side handles, or Alt + corner.",
-                                    )
-                                } else {
-                                    tr(
-                                        "En el preview: arrastra los tiradores laterales, o ⌥ + esquina.",
-                                        "In the preview: drag the side handles, or ⌥ + corner.",
-                                    )
-                                }),
+                                .child(tr(
+                                    "En el preview: arrastra los tiradores laterales, o Alt + esquina.",
+                                    "In the preview: drag the side handles, or Alt + corner.",
+                                )),
                         ),
                     app,
                 ))
@@ -2005,13 +1968,13 @@ mod tests {
     }
 
     #[test]
-    fn screens_take_macos_names_and_number_duplicates() {
+    fn screens_take_system_names_and_number_duplicates() {
         let displays = [display(34, 1024, 600), display(4, 1920, 1080), display(5, 1920, 1080), display(9, 800, 600)];
         let names = HashMap::from([(34, "Elgato Prompter".to_string()), (4, "DELL P2419H".into()), (5, "DELL P2419H".into())]);
         let screens = label_screens(&displays, &names, 4);
         let titles: Vec<&str> = screens.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, ["Elgato Prompter", "DELL P2419H (1)", "DELL P2419H (2)", "Pantalla 4"]);
-        assert_eq!(screens[1].detail, "1920×1080 puntos · principal");
-        assert_eq!(screens[0].detail, "1024×600 puntos");
+        assert_eq!(screens[1].detail, "1920×1080 píxeles · principal");
+        assert_eq!(screens[0].detail, "1024×600 píxeles");
     }
 }

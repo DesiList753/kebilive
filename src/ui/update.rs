@@ -74,9 +74,6 @@ impl Updater {
         self.window = Some(window);
         self.whats_new(cx);
         let Some(app) = self.app.clone() else { return };
-        if let Some(error) = update::take_failure() {
-            self.toast(Notification::warning(error).title(tr("No se pudo actualizar", "Couldn't update")), cx);
-        }
         cx.background_spawn(async move { update::clean_leftovers(&app) }).detach();
         cx.spawn(async move |this, cx| {
             let mut wait = FIRST_CHECK;

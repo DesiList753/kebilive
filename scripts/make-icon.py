@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""Genera resources/AppIcon.icns: una antena de emisión en pixel-art sobre el mismo
-cuadrado oscuro redondeado que los iconos de midterm y Mini.
+"""Genera resources/windows/AppIcon.ico, el icono del .exe: una antena de emisión
+en pixel-art sobre el mismo cuadrado oscuro redondeado que los iconos de midterm y
+Mini.
 
-Genera también resources/windows/AppIcon.ico, el icono del .exe de Windows.
-
-Requiere Pillow e `iconutil` (macOS).  Uso: ./scripts/make-icon.py [preview.png]
+Requiere Pillow.  Uso: ./scripts/make-icon.py [preview.png]
 """
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -42,7 +39,7 @@ def draw() -> Image.Image:
     s = SIZE * SS
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    # Cuerpo: rejilla de iconos de macOS (cuadrado de 824 con 100 de margen), como midterm.
+    # Cuerpo: cuadrado redondeado de 824 con 100 de margen, como midterm.
     d.rounded_rectangle(
         (100 * SS, 100 * SS, 924 * SS - 1, 924 * SS - 1),
         radius=185 * SS,
@@ -67,21 +64,10 @@ def main() -> None:
     if len(sys.argv) > 1:  # vista previa: ./scripts/make-icon.py preview.png
         master.save(sys.argv[1])
         return
-    # Windows: un .ico con los tamaños que usa el Explorador (lo incrusta build.rs en el .exe).
+    # Un .ico con los tamaños que usa el Explorador (lo incrusta build.rs en el .exe).
     ico = root / "resources" / "windows" / "AppIcon.ico"
     master.save(ico, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)])
     print(f"Listo: {ico}")
-    with tempfile.TemporaryDirectory() as tmp:
-        iconset = Path(tmp) / "AppIcon.iconset"
-        iconset.mkdir()
-        for size in (16, 32, 128, 256, 512):
-            for scale in (1, 2):
-                px = size * scale
-                img = master if px == SIZE else master.resize((px, px), Image.LANCZOS)
-                img.save(iconset / f"icon_{size}x{size}{'@2x' if scale == 2 else ''}.png")
-        out = root / "resources" / "AppIcon.icns"
-        subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(out)], check=True)
-        print(f"Listo: {out}")
 
 
 if __name__ == "__main__":

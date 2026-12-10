@@ -108,43 +108,6 @@ struct System {
     gpu_driver_version: Option<String>,
 }
 
-#[cfg(target_os = "macos")]
-fn system() -> System {
-    let cpu = sysctl_string("machdep.cpu.brand_string").unwrap_or_else(|| "Apple Silicon".into());
-    let (os_version, os_release) = super::sys::autoreleasepool(|| {
-        let info = objc2_foundation::NSProcessInfo::processInfo();
-        let version = info.operatingSystemVersion();
-        let release = match version.majorVersion {
-            14 => "Sonoma",
-            15 => "Sequoia",
-            26 => "Tahoe",
-            _ => "unknown",
-        };
-        (info.operatingSystemVersionString().to_string(), release)
-    });
-    System {
-        physical_cores: sysctl_u64("hw.physicalcpu").unwrap_or(1),
-        logical_cores: sysctl_u64("hw.logicalcpu").unwrap_or(1),
-        memory_total: sysctl_u64("hw.memsize").unwrap_or(0),
-        memory_free: sysctl_u64("vm.page_free_count")
-            .unwrap_or(0)
-            .saturating_mul(sysctl_u64("hw.pagesize").unwrap_or(16384)),
-        os_name: "macOS",
-        os_version,
-        os_release,
-        os_build: 0,
-        // Apple Silicon: la GPU es la del SoC (vendor_id 0x106b es Apple).
-        gpu_model: cpu.clone(),
-        gpu_vendor_id: 0x106b,
-        gpu_device_id: 0,
-        gpu_dedicated_memory: 0,
-        gpu_shared_memory: 0,
-        gpu_driver_version: None,
-        cpu,
-    }
-}
-
-#[cfg(windows)]
 fn system() -> System {
     use platform::process;
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
@@ -390,28 +353,20 @@ fn plan(config: Config, user_key: &str, canvases: &[CanvasInfo]) -> Result<Plan>
     Ok(Plan { server: server.to_string(), key, tracks, warning })
 }
 
-/// Tipo de codificador que pide Twitch → el de VideoToolbox equivalente. Sólo los de
-/// VideoToolbox (o el códec a secas): un x264 no se puede cumplir por hardware.
+/// Tipo de codificador que pide Twitch → el equivalente por hardware: los de
+/// OBS para la GPU o el códec a secas. Un x264 no se puede cumplir por hardware.
 fn encoder_kind(requested: &str) -> Option<EncoderKind> {
-    let t = requested.to_ascii_lowercase();
-    let codec = match t.strip_prefix("com.apple.videotoolbox.videoencoder.") {
-        Some(rest) => rest.rsplit('.').next().unwrap_or_default(),
-        None => t.as_str(),
-    };
-    match codec {
+    let codec = requested.to_ascii_lowercase();
+    match codec.as_str() {
         "hevc" | "h265" => Some(EncoderKind::HevcHardware),
         "avc" | "h264" => Some(EncoderKind::H264Hardware),
-        #[cfg(windows)]
-        _ => windows_encoder_kind(codec),
-        #[cfg(not(windows))]
-        _ => None,
+        other => windows_encoder_kind(other),
     }
 }
 
 /// En Windows, Twitch pide los codificadores de OBS para la GPU que se le
 /// describe (`obs_nvenc_h264_tex`, `jim_hevc_nvenc`, `h265_texture_amf`,
 /// `obs_qsv11_hevc`…): el de esa GPU en Media Foundation hace lo mismo. AV1 no.
-#[cfg(windows)]
 fn windows_encoder_kind(name: &str) -> Option<EncoderKind> {
     let gpu = ["nvenc", "amf", "qsv"].iter().any(|v| name.contains(v));
     if !gpu || name.contains("av1") {
@@ -439,22 +394,12 @@ fn with_config_id(key: &str, user_key: &str, config_id: &str) -> String {
     if params.is_empty() { base.to_string() } else { format!("{base}?{}", params.join("&")) }
 }
 
-#[cfg(target_os = "macos")]
-fn sysctl_string(name: &str) -> Option<String> {
-    platform::process::sysctl_string(name)
-}
-
-#[cfg(target_os = "macos")]
-fn sysctl_u64(name: &str) -> Option<u64> {
-    platform::process::sysctl_u64(name)
-}
-
 // ---------- Intercalado ----------
 
 /// Cuánto se espera de entrada a una pista atrasada antes de enviar sin ella.
 const MAX_WAIT: Duration = Duration::from_millis(250);
 /// Hasta dónde crece esa espera si una pista llega tarde una y otra vez (un
-/// Media Engine muy cargado): unos cientos de ms más de latencia en Twitch
+/// codificador de la GPU muy cargado): unos cientos de ms más de latencia en Twitch
 /// son mejor que una calidad congelada pidiendo keyframes que también llegan tarde.
 const MAX_WAIT_CAP: Duration = Duration::from_secs(1);
 const WAIT_DECAY_AFTER: Duration = Duration::from_secs(60);
@@ -561,7 +506,7 @@ mod tests {
         ]
     }
 
-    /// Respuesta real de Twitch (Dual Format) con la clave cambiada.
+    /// Respuesta de Twitch (Dual Format) para una GPU de NVIDIA, con la clave cambiada.
     const DUAL: &str = r#"{
         "meta": {"schema_version": "2025-01-25", "service": "IVS", "config_id": "abc-123"},
         "ingest_endpoints": [
@@ -569,10 +514,10 @@ mod tests {
             {"protocol": "RTMPS", "url_template": "rtmps://ingest.global-contribute.live-video.net/app/{stream_key}", "authentication": "live_server"}
         ],
         "encoder_configurations": [
-            {"type": "com.apple.videotoolbox.videoencoder.ave.avc", "width": 1920, "height": 1080, "canvas_index": 0,
+            {"type": "obs_nvenc_h264_tex", "width": 1920, "height": 1080, "canvas_index": 0,
              "framerate": {"numerator": 60, "denominator": 1},
              "settings": {"bitrate": 7500, "bframes": false, "keyint_sec": 2, "profile": "main", "rate_control": "CBR"}},
-            {"type": "com.apple.videotoolbox.videoencoder.ave.hevc", "width": 1080, "height": 1920, "canvas_index": 1,
+            {"type": "jim_hevc_nvenc", "width": 1080, "height": 1920, "canvas_index": 1,
              "framerate": {"numerator": 30, "denominator": 1},
              "settings": {"bitrate": 5000, "bframes": false, "keyint_sec": 2, "profile": "main", "rate_control": "CBR"}}
         ],
@@ -606,7 +551,7 @@ mod tests {
         assert!(plan(config, "k", &canvases()).is_err());
         let mut config: Config = serde_json::from_str(DUAL).unwrap();
         config.encoder_configurations[0].kind = "obs_x264".into();
-        assert!(plan(config, "k", &canvases()).is_err(), "sólo codificadores por hardware de VideoToolbox");
+        assert!(plan(config, "k", &canvases()).is_err(), "sólo codificadores por hardware");
     }
 
     #[test]
@@ -625,7 +570,6 @@ mod tests {
 
     /// Sin el modelo de la GPU (PCI) y la versión del controlador, Twitch responde
     /// «invalid value for GPU Device ID (0)» o «did not send the GPU driver version».
-    #[cfg(windows)]
     #[test]
     fn el_cuerpo_describe_la_gpu_en_windows() {
         let Some(device) = platform::d3d::Device::shared() else { return };
@@ -642,7 +586,6 @@ mod tests {
     }
 
     /// Respuesta real de Twitch para una NVIDIA en Windows, con la clave cambiada.
-    #[cfg(windows)]
     const NVENC: &str = r#"{
         "meta": {"schema_version": "2025-01-25", "service": "IVS", "config_id": "abc-123"},
         "ingest_endpoints": [
@@ -663,7 +606,6 @@ mod tests {
         "audio_configurations": {"live": [{"codec": "aac", "track_id": 0, "channels": 2, "settings": {"bitrate": 160}}], "vod": []}
     }"#;
 
-    #[cfg(windows)]
     #[test]
     fn acepta_los_codificadores_de_obs_en_windows() {
         let config: Config = serde_json::from_str(NVENC).unwrap();

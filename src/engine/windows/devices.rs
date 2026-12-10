@@ -98,8 +98,8 @@ pub fn name_from_unique_id(id: &str) -> Option<String> {
     platform::audio::capture_endpoints().into_iter().find(|e| e.id == id).map(|e| e.name)
 }
 
-/// Margen entre la captura de una muestra y su sitio en la mezcla, el mismo que
-/// en macOS. El mezclador cierra cada bloque de 21 ms justo al acabar y descarta
+/// Margen entre la captura de una muestra y su sitio en la mezcla.
+/// El mezclador cierra cada bloque de 21 ms justo al acabar y descarta
 /// lo que llega después: un micrófono USB entrega sus paquetes de 10 ms entre 20 y
 /// 40 ms después de capturarlos, así que sin margen se perdía la mitad de la voz
 /// (10 ms de voz y 10-15 ms de ceros, una y otra vez).
@@ -128,11 +128,6 @@ fn push_block(input: &AudioInput, block: &Block<'_>) {
 }
 
 // ---------- Pantalla, ventanas y audio del sistema ----------
-
-/// Ajustes → General → «Ocultar las notificaciones» es de macOS: Windows no deja
-/// apartar de una captura de pantalla las ventanas de otra app (sus avisos los
-/// pinta el shell), así que aquí no hace nada y Ajustes no lo ofrece.
-pub fn set_hide_notifications(_on: bool) {}
 
 #[derive(Clone, Debug)]
 pub enum ScreenTarget {

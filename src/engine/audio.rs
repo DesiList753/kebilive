@@ -1,4 +1,4 @@
-//! Mezclador de audio (48 kHz estéreo float) y codificador AAC-LC (AudioToolbox).
+//! Mezclador de audio (48 kHz estéreo float) y codificador AAC-LC (el de Media Foundation).
 
 use super::flv::{self, MediaPacket};
 use super::voice::{ClipDetector, LIMITER_LOOKAHEAD, Limiter, VoiceChain};
@@ -426,20 +426,11 @@ impl AudioInput {
         }
     }
 
+    #[cfg(test)]
     pub fn push_planar(&self, left: &[f32], right: &[f32], at: Instant) {
         self.reset_resampler_if_needed();
         let frames = left.len().min(right.len());
         self.push_with(frames, Some(at), |i| [left[i], right[i]]);
-    }
-
-    pub fn push_i16_interleaved(&self, samples: &[i16], channels: usize, at: Option<Instant>) {
-        self.reset_resampler_if_needed();
-        let s = |v: i16| v as f32 / 32768.0;
-        match channels {
-            0 => {}
-            1 => self.push_with(samples.len(), at, |i| [s(samples[i]); 2]),
-            n => self.push_with(samples.len() / n, at, |i| [s(samples[i * n]), s(samples[i * n + 1])]),
-        }
     }
 
     /// Suma un bloque al `mix`. Devuelve true si la entrada aportó muestras a la mezcla.
@@ -614,7 +605,7 @@ impl Encoding {
     }
 
     /// Muestras que separan el siguiente bloque PCM del siguiente paquete AAC:
-    /// las que retiene AudioToolbox y la anticipación del limitador. El PTS se
+    /// las que retiene el codificador y la anticipación del limitador. El PTS se
     /// adelanta en esa cantidad para que el audio siga en sincronía con el vídeo.
     fn pending_samples(&self) -> i64 {
         let at_rate = |samples: u64| (samples * u64::from(self.rate) / u64::from(SAMPLE_RATE)) as i64;
@@ -651,7 +642,7 @@ impl Encoding {
         };
         self.next_sample = Some(next);
         self.blocks += 1;
-        // AudioToolbox puede consumir varios bloques antes de devolver el primero.
+        // El codificador puede consumir varios bloques antes de devolver el primero.
         // El PTS sigue a la primera muestra del paquete, no a la llamada al codificador.
         match self.encoder.encode(mix) {
             Ok(Some(aac)) => {
@@ -736,7 +727,7 @@ impl Mixer {
                     let now = Instant::now();
                     let discontinuity = now.saturating_duration_since(deadline) > Duration::from_millis(250);
                     if discontinuity {
-                        // Se retoma el último bloque completo, incluso tras la suspensión del Mac.
+                        // Se retoma el último bloque completo, incluso tras la suspensión del equipo.
                         let elapsed = now.saturating_duration_since(origin).as_nanos();
                         index = ((elapsed * u128::from(SAMPLE_RATE) / block_ns) as u64).saturating_sub(1);
                     }
@@ -876,8 +867,7 @@ mod tests {
         // 96 kbps ≈ 256 bytes/paquete; 256 kbps ≈ 683 bytes/paquete.
         assert!((180..330).contains(&avg_low), "96 kbps → {avg_low} bytes");
         // El codificador de Windows llega a 192 kbps (≈ 512 bytes/paquete).
-        let floor = if cfg!(windows) { 440 } else { 520 };
-        assert!((floor..800).contains(&avg_high), "256 kbps → {avg_high} bytes");
+        assert!((440..800).contains(&avg_high), "256 kbps → {avg_high} bytes");
     }
 
     #[test]
@@ -974,7 +964,7 @@ mod tests {
     #[test]
     fn timed_samples_absorb_callback_jitter_without_clicks_and_keep_real_gaps() {
         let block = Instant::now();
-        // Simula paquetes de 512 muestras con jitter típico de ScreenCaptureKit/CoreMedia (±3 muestras):
+        // Simula paquetes de 512 muestras con jitter típico de la captura del sistema (±3 muestras):
         // la señal debe salir exactamente continua, sin ceros insertados ni muestras recortadas.
         let input = AudioInput::default();
         let total = BLOCK_FRAMES * 4;

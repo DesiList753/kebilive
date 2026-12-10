@@ -269,29 +269,21 @@ fn apply_theme(cx: &mut App) {
     });
 }
 
-/// Atajo con la tecla de órdenes de cada sistema: ⌘ en macOS y Ctrl en Windows
-/// (donde «cmd» sería la tecla de Windows, que se queda el sistema).
-#[cfg(target_os = "macos")]
-macro_rules! key {
-    ($keys:literal) => {
-        concat!("cmd-", $keys)
-    };
-}
-#[cfg(not(target_os = "macos"))]
+/// Atajo con la tecla Ctrl («cmd» sería la tecla de Windows, que se queda el sistema).
 macro_rules! key {
     ($keys:literal) => {
         concat!("ctrl-", $keys)
     };
 }
 
-/// Cómo se escribe un atajo con la tecla de órdenes: «⌘Z» o «Ctrl+Z».
+/// Cómo se escribe un atajo con Ctrl: «Ctrl+Z».
 pub fn shortcut(key: &str) -> String {
-    if cfg!(target_os = "macos") { format!("⌘{key}") } else { format!("Ctrl+{key}") }
+    format!("Ctrl+{key}")
 }
 
-/// Como `shortcut`, con mayúsculas: «⇧⌘Z» o «Ctrl+Mayús+Z».
+/// Como `shortcut`, con mayúsculas: «Ctrl+Mayús+Z».
 pub fn shift_shortcut(key: &str) -> String {
-    if cfg!(target_os = "macos") { format!("⇧⌘{key}") } else { format!("Ctrl+{}+{key}", tr("Mayús", "Shift")) }
+    format!("Ctrl+{}+{key}", tr("Mayús", "Shift"))
 }
 
 fn bind_keys(cx: &mut App) {
@@ -309,7 +301,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(key!("7"), Scene7, None),
         KeyBinding::new(key!("8"), Scene8, None),
         KeyBinding::new(key!("9"), Scene9, None),
-        // En teclados donde «+» va con mayúsculas, ⌘= también agranda.
+        // En teclados donde «+» va con mayúsculas, Ctrl+= también agranda.
         KeyBinding::new(key!("+"), ChatZoomIn, None),
         KeyBinding::new(key!("="), ChatZoomIn, None),
         KeyBinding::new(key!("-"), ChatZoomOut, None),

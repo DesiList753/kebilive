@@ -2,8 +2,7 @@
 //! su propio hilo y publica cada fotograma a su hora. El audio entra en el
 //! mezclador como una entrada más, al mismo reloj que la imagen.
 //!
-//! El reloj y los reintentos son los de macOS (`engine/media.rs`); cambia
-//! quién lee el archivo (`platform::media`).
+//! El archivo lo lee `platform::media`.
 
 use crate::engine::audio::{AudioInput, BLOCK_FRAMES, SAMPLE_RATE};
 use crate::engine::capture::FrameSlot;

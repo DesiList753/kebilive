@@ -1,6 +1,5 @@
-//! Tarjetas del chat y de las alertas: se reparten igual que en macOS
-//! (`engine/compositor.rs`), con el texto de DirectWrite y el origen arriba a
-//! la izquierda.
+//! Tarjetas del chat y de las alertas, con el texto de DirectWrite y el origen
+//! arriba a la izquierda.
 
 use crate::config::{ChatHighlight, ChatOverlayStyle, CountdownFont, TwitchAlert, TwitchAlertEvent, TwitchAlertStyle};
 use image::RgbaImage;

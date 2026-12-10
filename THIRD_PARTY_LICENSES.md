@@ -70,17 +70,17 @@ under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), who
 
 ## Rust crates
 
-- [MIT License](#MIT) (416)
-- [Apache License 2.0](#Apache-2.0) (28)
+- [MIT License](#MIT) (346)
+- [Apache License 2.0](#Apache-2.0) (26)
 - [Unicode License v3](#Unicode-3.0) (24)
 - [BSD 3-Clause "New" or "Revised" License](#BSD-3-Clause) (10)
 - [ISC License](#ISC) (4)
 - [BSD Zero Clause License](#0BSD) (2)
-- [Mozilla Public License 2.0](#MPL-2.0) (2)
 - [zlib License](#Zlib) (2)
 - [BSD 2-Clause "Simplified" License](#BSD-2-Clause) (1)
 - [Creative Commons Zero v1.0 Universal](#CC0-1.0) (1)
 - [Community Data License Agreement Permissive 2.0](#CDLA-Permissive-2.0) (1)
+- [Mozilla Public License 2.0](#MPL-2.0) (1)
 
 ### <a id="0BSD"></a>BSD Zero Clause License
 
@@ -832,11 +832,9 @@ limitations under the License.
 
 Usada por:
 
-- [gpui-pre-apple 0.3.12](https://github.com/zed-industries/zed)
 - [gpui-pre-collections 0.3.12](https://github.com/zed-industries/zed)
 - [gpui-pre-derive-refineable 0.3.12](https://github.com/zed-industries/zed)
 - [gpui-pre-http-client 0.3.12](https://github.com/zed-industries/zed)
-- [gpui-pre-macos 0.3.12](https://github.com/zed-industries/zed)
 - [gpui-pre-macros 0.3.12](https://github.com/zed-industries/zed)
 - [gpui-pre-platform 0.3.12](https://github.com/zed-industries/zed)
 - [gpui-pre-refineable 0.3.12](https://github.com/zed-industries/zed)
@@ -2403,11 +2401,6 @@ DEALINGS IN THE SOFTWARE.
 
 Usada por:
 
-- [core-foundation-sys 0.8.7](https://github.com/servo/core-foundation-rs)
-- [core-foundation 0.10.1](https://github.com/servo/core-foundation-rs)
-- [core-graphics-types 0.2.0](https://github.com/servo/core-foundation-rs)
-- [core-graphics 0.24.0](https://github.com/servo/core-foundation-rs)
-- [core-text 21.0.0](https://github.com/servo/core-foundation-rs)
 - [euclid 0.22.14](https://github.com/servo/euclid)
 - [string_cache 0.8.9](https://github.com/servo/string-cache)
 
@@ -3002,42 +2995,6 @@ DEALINGS IN THE SOFTWARE.
 
 Usada por:
 
-- [object 0.40.0](https://github.com/gimli-rs/object)
-
-```
-Copyright (c) 2015 The Gimli Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-```
-
-### <a id="MIT"></a>MIT License
-
-Usada por:
-
-- [gimli 0.34.0](https://github.com/gimli-rs/gimli)
 - [heck 0.5.0](https://github.com/withoutboats/heck)
 - [unicode-bidi 0.3.18](https://github.com/servo/unicode-bidi)
 - [unicode-id 0.3.7](https://github.com/Boshen/unicode-id)
@@ -3082,64 +3039,6 @@ Usada por:
 
 ```
 Copyright (c) 2015 The quick-error Developers
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### <a id="MIT"></a>MIT License
-
-Usada por:
-
-- [float-ord 0.3.2](https://github.com/notriddle/rust-float-ord)
-
-```
-Copyright (c) 2015 The rust-float-ord Developers
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### <a id="MIT"></a>MIT License
-
-Usada por:
-
-- [wio 0.2.2](https://github.com/retep998/wio-rs)
-
-```
-Copyright (c) 2015 The winapi-rs Developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -3223,35 +3122,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-
-```
-
-### <a id="MIT"></a>MIT License
-
-Usada por:
-
-- [winapi 0.3.9](https://github.com/retep998/winapi-rs)
-
-```
-Copyright (c) 2015-2018 The winapi-rs Developers
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 
 ```
 
@@ -3549,41 +3419,6 @@ DEALINGS IN THE SOFTWARE.
 
 Usada por:
 
-- [addr2line 0.27.1](https://github.com/gimli-rs/addr2line)
-
-```
-Copyright (c) 2016-2018 The gimli Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-```
-
-### <a id="MIT"></a>MIT License
-
-Usada por:
-
 - [scopeguard 1.2.0](https://github.com/bluss/scopeguard)
 
 ```
@@ -3754,37 +3589,6 @@ DEALINGS IN THE SOFTWARE.
 
 Usada por:
 
-- [foreign-types-macros 0.2.4](https://github.com/sfackler/foreign-types)
-- [foreign-types-shared 0.3.1](https://github.com/sfackler/foreign-types)
-- [foreign-types 0.5.0](https://github.com/sfackler/foreign-types)
-
-```
-Copyright (c) 2017 The foreign-types Developers
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### <a id="MIT"></a>MIT License
-
-Usada por:
-
 - [arc-swap 1.9.5](https://github.com/vorner/arc-swap)
 
 ```
@@ -3824,41 +3628,6 @@ Usada por:
 
 ```
 Copyright (c) 2017 http-rs authors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-```
-
-### <a id="MIT"></a>MIT License
-
-Usada por:
-
-- [signal-hook-registry 1.4.8](https://github.com/vorner/signal-hook)
-
-```
-Copyright (c) 2017 tokio-jsonrpc developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4135,9 +3904,7 @@ THE SOFTWARE.
 
 Usada por:
 
-- [dirs-sys 0.4.1](https://github.com/dirs-dev/dirs-sys-rs)
 - [dirs-sys 0.5.0](https://github.com/dirs-dev/dirs-sys-rs)
-- [dirs 5.0.1](https://github.com/soc/dirs-rs)
 - [dirs 6.0.0](https://github.com/soc/dirs-rs)
 - [dirs 7.0.0](https://codeberg.org/dirs/dirs-rs)
 
@@ -4345,41 +4112,6 @@ DEALINGS IN THE SOFTWARE.
 
 Usada por:
 
-- [mach2 0.6.0](https://github.com/JohnTitor/mach2)
-
-```
-Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-```
-
-### <a id="MIT"></a>MIT License
-
-Usada por:
-
 - [ppv-lite86 0.2.21](https://github.com/cryptocorrosion/cryptocorrosion)
 
 ```
@@ -4486,41 +4218,6 @@ Usada por:
 
 ```
 Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-```
-
-### <a id="MIT"></a>MIT License
-
-Usada por:
-
-- [iana-time-zone 0.1.65](https://github.com/strawlab/iana-time-zone)
-
-```
-Copyright (c) 2020 Andrew D. Straw
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -5838,11 +5535,8 @@ Usada por:
 
 - [accesskit 0.24.1](https://github.com/AccessKit/accesskit)
 - [accesskit_consumer 0.38.0](https://github.com/AccessKit/accesskit)
-- [accesskit_macos 0.26.3](https://github.com/AccessKit/accesskit)
 - [accesskit_windows 0.34.0](https://github.com/AccessKit/accesskit)
-- [block2 0.6.2](https://github.com/madsmtm/objc2)
 - [chrono 0.4.45](https://github.com/chronotope/chrono)
-- [dispatch2 0.3.1](https://github.com/madsmtm/objc2)
 - [granit-parser 1.3.0](https://github.com/bourumir-wyngs/granit-parser)
 - [libm 0.2.16](https://github.com/rust-lang/compiler-builtins)
 - [lyon 1.0.19](https://github.com/nical/lyon)
@@ -5851,44 +5545,6 @@ Usada por:
 - [lyon_path 1.0.19](https://github.com/nical/lyon)
 - [lyon_tessellation 1.0.23](https://github.com/nical/lyon)
 - [mac 0.1.1](https://github.com/reem/rust-mac.git)
-- [objc-sys 0.3.5](https://github.com/madsmtm/objc2)
-- [objc2-app-kit 0.2.2](https://github.com/madsmtm/objc2)
-- [objc2-app-kit 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-audio-toolbox 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-av-foundation 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-avf-audio 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-cloud-kit 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-core-audio-types 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-core-audio 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-core-data 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-core-foundation 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-core-graphics 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-core-image 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-core-media 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-core-ml 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-core-services 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-core-text 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-core-video 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-encode 4.1.0](https://github.com/madsmtm/objc2)
-- [objc2-foundation 0.2.2](https://github.com/madsmtm/objc2)
-- [objc2-foundation 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-image-io 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-io-surface 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-javascript-core 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-media-toolbox 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-metal 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-quartz-core 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-screen-capture-kit 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-security 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-uniform-type-identifiers 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-user-notifications 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-video-toolbox 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-vision 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2-web-kit 0.3.2](https://github.com/madsmtm/objc2)
-- [objc2 0.5.3](https://github.com/madsmtm/objc2)
-- [objc2 0.6.5](https://github.com/madsmtm/objc2)
-- [pathfinder_geometry 0.5.1](https://github.com/servo/pathfinder)
-- [pathfinder_simd 0.5.6](https://github.com/servo/pathfinder)
 - [profiling-procmacros 1.0.18](https://github.com/aclysma/profiling)
 - [profiling 1.0.18](https://github.com/aclysma/profiling)
 - [rust-i18n-macro 4.2.4](https://github.com/longbridge/rust-i18n)
@@ -5914,14 +5570,11 @@ Usada por:
 - [windows-result 0.4.1](https://github.com/microsoft/windows-rs)
 - [windows-strings 0.1.0](https://github.com/microsoft/windows-rs)
 - [windows-strings 0.5.1](https://github.com/microsoft/windows-rs)
-- [windows-sys 0.48.0](https://github.com/microsoft/windows-rs)
 - [windows-sys 0.61.2](https://github.com/microsoft/windows-rs)
-- [windows-targets 0.48.5](https://github.com/microsoft/windows-rs)
 - [windows-targets 0.52.6](https://github.com/microsoft/windows-rs)
 - [windows-threading 0.2.1](https://github.com/microsoft/windows-rs)
 - [windows 0.58.0](https://github.com/microsoft/windows-rs)
 - [windows 0.62.2](https://github.com/microsoft/windows-rs)
-- [windows_x86_64_msvc 0.48.5](https://github.com/microsoft/windows-rs)
 - [windows_x86_64_msvc 0.52.6](https://github.com/microsoft/windows-rs)
 - [zune-core 0.4.12](https://crates.io/crates/zune-core)
 - [zune-inflate 0.2.54](https://crates.io/crates/zune-inflate)
@@ -6323,7 +5976,6 @@ Usada por:
 - [async-lock 3.5.0](https://github.com/smol-rs/async-lock)
 - [async-net 2.0.0](https://github.com/smol-rs/async-net)
 - [async-process 2.5.0](https://github.com/smol-rs/async-process)
-- [async-signal 0.2.14](https://github.com/smol-rs/async-signal)
 - [async-task 4.7.1](https://github.com/smol-rs/async-task)
 - [atomic-waker 1.1.2](https://github.com/smol-rs/atomic-waker)
 - [blocking 1.7.0](https://github.com/smol-rs/blocking)
@@ -6337,7 +5989,6 @@ Usada por:
 - [futures-lite 2.6.1](https://github.com/smol-rs/futures-lite)
 - [inventory 0.3.25](https://github.com/dtolnay/inventory)
 - [itoa 1.0.19](https://github.com/dtolnay/itoa)
-- [lazy_static 1.5.1](https://github.com/rust-lang-nursery/lazy-static.rs)
 - [once_cell 1.21.4](https://github.com/matklad/once_cell)
 - [parking 2.2.1](https://github.com/smol-rs/parking)
 - [paste 1.0.15](https://github.com/dtolnay/paste)
@@ -6353,7 +6004,6 @@ Usada por:
 - [ref-cast 1.0.27](https://github.com/dtolnay/ref-cast)
 - [rustix 1.1.6](https://github.com/bytecodealliance/rustix)
 - [rustversion 1.0.23](https://github.com/dtolnay/rustversion)
-- [semver 1.0.28](https://github.com/dtolnay/semver)
 - [serde-saphyr 1.3.0](https://github.com/bourumir-wyngs/serde-saphyr)
 - [serde 1.0.229](https://github.com/serde-rs/serde)
 - [serde_core 1.0.229](https://github.com/serde-rs/serde)
@@ -6370,7 +6020,6 @@ Usada por:
 - [unicode-ident 1.0.27](https://github.com/dtolnay/unicode-ident)
 - [utf-8 0.7.6](https://github.com/SimonSapin/rust-utf8)
 - [waker-fn 1.2.0](https://github.com/smol-rs/waker-fn)
-- [zed-font-kit 0.14.1-zed](https://github.com/servo/font-kit)
 - [zmij 1.0.23](https://github.com/dtolnay/zmij)
 
 ```
@@ -6454,22 +6103,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-```
-
-### <a id="MIT"></a>MIT License
-
-Usada por:
-
-- [ctor 1.0.14](https://github.com/mmastrac/linktime)
-- [link-section 0.19.4](https://github.com/mmastrac/linktime)
-- [linktime-proc-macro 0.2.3](https://github.com/mmastrac/linktime)
-
-```
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ### <a id="MIT"></a>MIT License
@@ -7358,7 +6991,6 @@ SOFTWARE.
 
 Usada por:
 
-- [dwrote 0.11.5](https://github.com/servo/dwrote-rs)
 - [option-ext 0.2.0](https://github.com/soc/option-ext.git)
 
 ```

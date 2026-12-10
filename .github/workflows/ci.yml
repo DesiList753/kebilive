@@ -1,8 +1,8 @@
 name: CI
 
-# Compila y pasa las pruebas en macOS y en Windows en cada push y en cada PR:
-# lo que se cambie para un sistema no puede romper el otro sin que se vea aquí.
-# Las máquinas de GitHub no tienen GPU: en Windows se codifica por software.
+# Compila y pasa las pruebas en cada push y en cada PR, en el Windows más nuevo
+# de GitHub y en Windows Server 2022 (de la generación de Windows 10).
+# Las máquinas de GitHub no tienen GPU: se codifica por software.
 on:
   push:
   pull_request:
@@ -25,21 +25,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macOS
-            os: macos-latest
-            platform: midulive-platform
-            # La máquina virtual no da el uso de la GPU (en main falla igual).
-            skip: --skip engine::gpu::tests::lee_el_uso_de_gpu
           - name: Windows
             os: windows-latest
-            platform: midulive-platform-windows
-            skip: ""
           # Server 2022 es de la generación de Windows 10 (build 20348): lo más
           # parecido a un Windows 10 que hay en GitHub.
           - name: Windows Server 2022
             os: windows-2022
-            platform: midulive-platform-windows
-            skip: ""
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -47,7 +38,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # Una caché por imagen: las dos de Windows no comparten compilación.
+      # Una caché por imagen: las dos no comparten compilación.
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.os }}
@@ -57,10 +48,10 @@ jobs:
         run: cargo build --locked --all-targets
 
       - name: Test
-        run: cargo test --locked -- ${{ matrix.skip }}
+        run: cargo test --locked
 
-      # Cada sistema prueba su capa de plataforma; la del otro ni se compila.
-      # Va aunque fallen las de arriba: así se ven las dos.
+      # La capa de plataforma tiene sus propias pruebas. Va aunque fallen las de
+      # arriba: así se ven las dos.
       - name: Test platform layer
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: cargo test --locked -p ${{ matrix.platform }}
+        run: cargo test --locked -p midulive-platform-windows

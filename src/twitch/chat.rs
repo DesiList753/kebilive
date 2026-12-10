@@ -8,10 +8,7 @@ use crossbeam_channel::{Receiver, Sender};
 use std::io::{ErrorKind, Read, Write};
 use std::ops::Range;
 use rustix::fd::AsFd;
-#[cfg(windows)]
 use std::net::TcpStream as WakeStream;
-#[cfg(unix)]
-use std::os::unix::net::UnixStream as WakeStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -128,14 +125,7 @@ impl Waker {
 }
 
 /// Dos sockets conectados entre sí: lo que se escribe en uno se lee en el otro.
-#[cfg(unix)]
-fn wake_pair() -> std::io::Result<(WakeStream, WakeStream)> {
-    WakeStream::pair()
-}
-
-/// Dos sockets conectados entre sí: lo que se escribe en uno se lee en el otro.
 /// Windows no tiene `socketpair`: se conectan por la interfaz local.
-#[cfg(windows)]
 fn wake_pair() -> std::io::Result<(WakeStream, WakeStream)> {
     use std::net::{Ipv4Addr, TcpListener};
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;

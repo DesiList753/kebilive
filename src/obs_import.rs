@@ -88,7 +88,6 @@ impl Machine for System {
     fn camera_names(&self) -> Vec<(String, String)> {
         crate::engine::devices::list_cameras().into_iter().map(|d| (d.id, d.name)).collect()
     }
-    #[cfg(windows)]
     fn window(&self, title: &str, app: &str) -> Option<ObsWindow> {
         let windows = platform::capture::windows();
         let found = &windows[best_window(windows.iter().map(|w| (w.title.as_str(), w.app.as_str())), title, app)?];
@@ -101,23 +100,13 @@ impl Machine for System {
         if !Path::new(path).is_file() {
             return None;
         }
-        #[cfg(windows)]
-        return platform::media::Asset::open(path).video_size().map(|(w, h)| (w as f32, h as f32));
-        #[cfg(target_os = "macos")]
-        crate::engine::sys::autoreleasepool(|| {
-            let (size, turn) = platform::av::Asset::open(path).video_geometry()?;
-            // Vídeos grabados en vertical: la transformación gira 90°.
-            let rotated = turn.b.abs() > 0.5 && turn.c.abs() > 0.5;
-            let (w, h) = if rotated { (size.height, size.width) } else { (size.width, size.height) };
-            (w > 0.0 && h > 0.0).then_some((w as f32, h as f32))
-        })
+        platform::media::Asset::open(path).video_size().map(|(w, h)| (w as f32, h as f32))
     }
     fn countdown_size(&self, countdown: &Countdown) -> Option<(f32, f32)> {
         crate::engine::compositor::countdown_size(countdown)
     }
 }
 
-#[cfg(windows)]
 fn system_displays() -> Vec<ObsDisplay> {
     platform::capture::monitors()
         .into_iter()
@@ -126,24 +115,6 @@ fn system_displays() -> Vec<ObsDisplay> {
             monitor: platform::display::display_interface(m.id),
             uuid: m.device,
             pixels: (m.width, m.height),
-        })
-        .collect()
-}
-
-#[cfg(target_os = "macos")]
-fn system_displays() -> Vec<ObsDisplay> {
-    use objc2_core_graphics::{CGDisplayCopyDisplayMode, CGDisplayMode};
-
-    platform::cg::active_displays()
-        .into_iter()
-        .map(|id| {
-            let uuid = platform::cg::display_uuid(id);
-            let mode = CGDisplayCopyDisplayMode(id);
-            let pixels = (
-                CGDisplayMode::pixel_width(mode.as_deref()) as u32,
-                CGDisplayMode::pixel_height(mode.as_deref()) as u32,
-            );
-            ObsDisplay { id, uuid, monitor: String::new(), pixels }
         })
         .collect()
 }
@@ -362,11 +333,6 @@ fn parse_size(text: &str) -> Option<(f32, f32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
-/// Proporción que aplica Midulive al capturar la pantalla: nunca mayor que el lienzo.
-fn capture_fit(pixels: (f32, f32), canvas: (f32, f32)) -> f32 {
-    (canvas.0 / pixels.0.max(1.0)).min(canvas.1 / pixels.1.max(1.0)).min(1.0)
-}
-
 fn platform_for(hint: &str, server: &str) -> Platform {
     let host = host_of(server);
     let hint = hint.to_ascii_lowercase();
@@ -444,7 +410,6 @@ fn obs_unquote(part: &str) -> String {
 /// Entre `windows` (título y aplicación de cada una), la que capturaba OBS:
 /// la de la aplicación `app` con ese título o, si no, otra de la misma. Sin
 /// aplicación guardada, sólo vale el título.
-#[cfg(any(windows, test))]
 fn best_window<'a>(windows: impl Iterator<Item = (&'a str, &'a str)>, title: &str, app: &str) -> Option<usize> {
     let app = app.to_ascii_lowercase();
     let app = app.strip_suffix(".exe").unwrap_or(&app);
@@ -797,11 +762,10 @@ impl Importer<'_> {
     }
 
     /// Factor que pasa un recorte de OBS (en píxeles de la pantalla) a los de
-    /// la imagen que captura Midulive.
-    fn display_crop_factor(&self, pixels: (f32, f32)) -> (f32, f32) {
-        // Windows entrega la pantalla a su resolución; macOS, ya reducida al lienzo.
-        let fit = if cfg!(windows) { 1.0 } else { capture_fit(pixels, self.canvas) };
-        (fit, fit)
+    /// la imagen que captura Midulive: la misma, porque la pantalla se captura
+    /// a su resolución, como en OBS.
+    fn display_crop_factor(&self, _pixels: (f32, f32)) -> (f32, f32) {
+        (1.0, 1.0)
     }
 
     /// Captura de pantalla de `display`, con el tamaño que tenía en OBS.
@@ -1360,7 +1324,6 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 /// ¿Hay otra instancia de Midulive (la app, no esta orden) en marcha?
-#[cfg(windows)]
 fn app_running() -> bool {
     let own = std::process::id().to_string();
     // Una línea por proceso: "midulive.exe","1234","Console",…
@@ -1374,16 +1337,6 @@ fn app_running() -> bool {
                 image.eq_ignore_ascii_case("midulive.exe") && pid != own && pid.parse::<u32>().is_ok()
             })
         })
-        .unwrap_or(false)
-}
-
-#[cfg(not(windows))]
-fn app_running() -> bool {
-    let own = std::process::id().to_string();
-    std::process::Command::new("pgrep")
-        .args(["-x", "midulive"])
-        .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).lines().any(|pid| pid.trim() != own))
         .unwrap_or(false)
 }
 
@@ -1806,7 +1759,6 @@ mod tests {
         assert_eq!(platform_for("", "rtmps://fa723fc1b171.global-contribute.live-video.net"), Platform::Kick);
         assert_eq!(platform_for("Facebook Live", "rtmps://live-api-s.facebook.com:443/rtmp/"), Platform::Facebook);
         assert_eq!(platform_for("", "rtmps://live-api-s.facebook.com:443/rtmp/"), Platform::Facebook);
-        assert_eq!(capture_fit((3840.0, 2160.0), (1920.0, 1080.0)), 0.5);
         let ini = Ini::parse("\u{feff}[A]\nk = v\n;c\n[B]\nn=2\nempty=\n");
         assert_eq!((ini.get("A", "k"), ini.num("B", "n"), ini.get("B", "empty")), (Some("v"), Some(2.0), None));
     }

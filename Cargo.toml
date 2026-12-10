@@ -15,8 +15,12 @@ crossbeam-channel = "0.5.17"
 dirs = "7.0.0"
 getrandom = "0.3"
 gpui-kit = "0.10.0"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 log = "0.4.35"
 parking_lot = "0.13.0"
+# La capa de sistema (todo el FFI `unsafe` con las APIs de Windows).
+platform = { package = "midulive-platform-windows", path = "crates/platform-windows" }
+rustix = { version = "1", features = ["event", "net"] }
 rustls = "0.23"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -24,32 +28,12 @@ sha2 = "0.11"
 tempfile = "3.27.0"
 webpki-roots = "1.0.12"
 
-# Cada sistema tiene su capa `platform` (todo el FFI `unsafe`): se elige al compilar.
-[target.'cfg(target_os = "macos")'.dependencies]
-dispatch2 = "0.3.1"
-objc2 = "0.6"
-objc2-app-kit = "0.3"
-objc2-core-foundation = "0.3"
-objc2-core-graphics = "0.3"
-objc2-core-image = "0.3"
-objc2-core-media = "0.3"
-objc2-core-video = { version = "0.3", features = ["objc2-io-surface"] }
-objc2-foundation = "0.3"
-objc2-metal = { version = "0.3", features = ["objc2-io-surface"] }
-platform = { package = "midulive-platform", path = "crates/platform" }
-rustix = { version = "1", features = ["event", "fs"] }
-
-[target.'cfg(windows)'.dependencies]
-image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
-platform-windows = { package = "midulive-platform-windows", path = "crates/platform-windows" }
-rustix = { version = "1", features = ["event", "net"] }
-
-# Icono y versión del .exe de Windows (GPUI ya la usa para su manifiesto en todos los sistemas).
+# Icono y versión del .exe (GPUI ya la usa para su manifiesto).
 [build-dependencies]
 embed-resource = "3.0"
 
 [workspace]
-members = ["crates/platform", "crates/platform-windows"]
+members = ["crates/platform-windows"]
 exclude = ["vendor"]
 
 # GPUI con un único cambio de rendimiento (ver vendor/gpui-pre/MIDULIVE.md):

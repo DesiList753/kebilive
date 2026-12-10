@@ -80,7 +80,7 @@ impl FrameSlot {
         let previous = self.frame.lock().replace(frame);
         self.generation.fetch_add(1, Ordering::Release);
         self.fresh.notify_all();
-        // Soltar un frame devuelve su IOSurface (una llamada al kernel): fuera del cerrojo.
+        // Soltar un frame puede liberar su textura (una llamada a Direct3D): fuera del cerrojo.
         drop(previous);
     }
 

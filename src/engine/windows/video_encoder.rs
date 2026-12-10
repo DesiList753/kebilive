@@ -133,6 +133,7 @@ impl VideoEncoder {
     }
 
     /// Codifica un frame con su tiempo de medios como reloj del GOP (sin lienzo).
+    #[cfg(test)]
     pub fn encode(&self, frame: &PixelBuffer, pts_ms: u64, duration_ms: u64) -> bool {
         let fps = self.cfg.fps.max(1);
         let tick = FrameTick { index: pts_ms * u64::from(fps) / 1000, fps, align: 1 };

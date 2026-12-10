@@ -1,7 +1,6 @@
 # Recursos de Windows
 
-- `AppIcon.ico`: el icono del `.exe` (lo incrusta `build.rs`). Lo genera `scripts/make-icon.py` a partir del mismo
-  dibujo que el de macOS.
+- `AppIcon.ico`: el icono del `.exe` (lo incrusta `build.rs`). Lo genera `scripts/make-icon.py`.
 - `selfie_segmentation_landscape.onnx`: el modelo que recorta a la persona para quitar el fondo de la cámara
   (`crates/platform-windows/src/segment.rs`).
 

@@ -1,7 +1,6 @@
 //! Compositor en Windows (Direct3D 11).
 //!
-//! Expone lo mismo que el compositor de Metal (`engine/compositor.rs`) para que
-//! el bucle de render (`engine/core.rs`) sea el mismo en los dos sistemas.
+//! Lo usa el bucle de render (`engine/core.rs`).
 //!
 //! Hecho: capturas (pantallas y ventanas), cámaras sin fondo, imágenes, colores,
 //! textos y cuentas atrás, chat y alertas de Twitch, con recorte, opacidad,
@@ -120,9 +119,6 @@ pub struct PendingRender {
 pub struct GpuResources {
     renderer: Arc<platform::d3d::Renderer>,
 }
-
-/// El bucle de render lo conoce por el nombre que tiene en macOS.
-pub type MetalResources = GpuResources;
 
 impl GpuResources {
     pub fn prepare() -> Option<Self> {
