@@ -34,14 +34,23 @@ jobs:
             os: windows-latest
             platform: midulive-platform-windows
             skip: ""
+          # Server 2022 es de la generación de Windows 10 (build 20348): lo más
+          # parecido a un Windows 10 que hay en GitHub.
+          - name: Windows Server 2022
+            os: windows-2022
+            platform: midulive-platform-windows
+            skip: ""
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # Una caché por imagen: las dos de Windows no comparten compilación.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
 
       - name: Build
         id: build
