@@ -20,8 +20,24 @@ pub struct Device {
     pub(crate) device: ID3D11Device,
     pub(crate) context: ID3D11DeviceContext,
     multithread: ID3D11Multithread,
-    name: String,
-    vendor_id: u32,
+    adapter: Adapter,
+}
+
+/// La GPU del dispositivo, como la describe DXGI.
+#[derive(Clone, Debug, Default)]
+pub struct Adapter {
+    /// Nombre comercial.
+    pub name: String,
+    /// Fabricante según PCI (0x10de NVIDIA, 0x1002 AMD, 0x8086 Intel).
+    pub vendor_id: u32,
+    /// Modelo según PCI (dentro de su fabricante).
+    pub device_id: u32,
+    /// Memoria de vídeo propia, en bytes.
+    pub dedicated_video_memory: u64,
+    /// Memoria del sistema que puede usar, en bytes.
+    pub shared_system_memory: u64,
+    /// Versión del controlador («32.0.16.2147»), si el sistema la da.
+    pub driver_version: Option<String>,
 }
 
 // SAFETY: `ID3D11Device` es de hilo libre y el contexto inmediato se crea con
@@ -69,20 +85,40 @@ impl Device {
         // SAFETY: interfaz válida recién creada.
         let _ = unsafe { multithread.SetMultithreadProtected(true) };
         // SAFETY: interfaces válidas; `GetDesc` devuelve la estructura por valor.
-        let desc = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()? };
+        let (adapter, desc) = unsafe {
+            let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
+            let desc = adapter.GetDesc()?;
+            (adapter, desc)
+        };
         let len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
-        let name = String::from_utf16_lossy(&desc.Description[..len]);
-        Ok(Self { device, context, multithread, name, vendor_id: desc.VendorId })
+        // Preguntar por `IDXGIDevice` devuelve la versión del controlador de modo
+        // usuario (así la obtiene también OBS).
+        // SAFETY: el GUID es una constante que vive durante la llamada.
+        let umd = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) };
+        let adapter = Adapter {
+            name: String::from_utf16_lossy(&desc.Description[..len]),
+            vendor_id: desc.VendorId,
+            device_id: desc.DeviceId,
+            dedicated_video_memory: desc.DedicatedVideoMemory as u64,
+            shared_system_memory: desc.SharedSystemMemory as u64,
+            driver_version: umd.ok().map(|umd| driver_version(umd as u64)),
+        };
+        Ok(Self { device, context, multithread, adapter })
     }
 
     /// Nombre comercial de la GPU.
     pub fn name(&self) -> &str {
-        &self.name
+        &self.adapter.name
     }
 
     /// Fabricante según PCI (0x10de NVIDIA, 0x1002 AMD, 0x8086 Intel).
     pub fn vendor_id(&self) -> u32 {
-        self.vendor_id
+        self.adapter.vendor_id
+    }
+
+    /// La GPU con todos sus datos.
+    pub fn adapter(&self) -> &Adapter {
+        &self.adapter
     }
 
     /// Reserva el contexto para este hilo hasta que se suelte lo devuelto. La
@@ -784,9 +820,27 @@ unsafe fn blob_bytes(blob: &ID3DBlob) -> &[u8] {
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) }
 }
 
+/// Versión del controlador tal como la escribe Windows: cuatro números de 16 bits,
+/// del más significativo al menos.
+fn driver_version(umd: u64) -> String {
+    let part = |shift: u32| (umd >> shift) & 0xffff;
+    format!("{}.{}.{}.{}", part(48), part(32), part(16), part(0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn describes_the_adapter_with_its_driver_version() {
+        assert_eq!(driver_version((32 << 48) | (16 << 16) | 2147), "32.0.16.2147");
+        let Some(device) = Device::shared() else { return };
+        let adapter = device.adapter();
+        assert!(adapter.vendor_id != 0 && adapter.device_id != 0, "{adapter:?}");
+        assert!(!adapter.name.is_empty());
+        let version = adapter.driver_version.as_deref().expect("versión del controlador");
+        assert_eq!(version.split('.').filter(|n| n.parse::<u16>().is_ok()).count(), 4, "{version}");
+    }
 
     #[test]
     fn draws_colors_and_textures_and_reads_them_back() {

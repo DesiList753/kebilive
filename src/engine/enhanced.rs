@@ -99,8 +99,13 @@ struct System {
     os_name: &'static str,
     os_version: String,
     os_release: &'static str,
+    os_build: u32,
     gpu_model: String,
     gpu_vendor_id: u32,
+    gpu_device_id: u32,
+    gpu_dedicated_memory: u64,
+    gpu_shared_memory: u64,
+    gpu_driver_version: Option<String>,
 }
 
 #[cfg(target_os = "macos")]
@@ -127,9 +132,14 @@ fn system() -> System {
         os_name: "macOS",
         os_version,
         os_release,
+        os_build: 0,
         // Apple Silicon: la GPU es la del SoC (vendor_id 0x106b es Apple).
         gpu_model: cpu.clone(),
         gpu_vendor_id: 0x106b,
+        gpu_device_id: 0,
+        gpu_dedicated_memory: 0,
+        gpu_shared_memory: 0,
+        gpu_driver_version: None,
         cpu,
     }
 }
@@ -138,8 +148,9 @@ fn system() -> System {
 fn system() -> System {
     use platform::process;
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
-    // La GPU que compone y codifica.
-    let gpu = platform::d3d::Device::shared();
+    // La GPU que compone y codifica. En Windows, Twitch rechaza la petición sin
+    // su modelo (PCI) y la versión del controlador.
+    let gpu = platform::d3d::Device::shared().map(|device| device.adapter().clone()).unwrap_or_default();
     let (memory_total, memory_free) = process::system_memory().unwrap_or((0, 0));
     let os_version = process::os_version().unwrap_or_default();
     // Windows 11 empieza en la compilación 22000.
@@ -153,8 +164,13 @@ fn system() -> System {
         os_name: "Windows",
         os_version,
         os_release: if build >= 22000 { "11" } else { "10" },
-        gpu_model: gpu.as_ref().map(|gpu| gpu.name().to_string()).unwrap_or_default(),
-        gpu_vendor_id: gpu.as_ref().map_or(0, |gpu| gpu.vendor_id()),
+        os_build: build,
+        gpu_model: gpu.name,
+        gpu_vendor_id: gpu.vendor_id,
+        gpu_device_id: gpu.device_id,
+        gpu_dedicated_memory: gpu.dedicated_video_memory,
+        gpu_shared_memory: gpu.shared_system_memory,
+        gpu_driver_version: gpu.driver_version,
     }
 }
 
@@ -181,7 +197,7 @@ fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
             "system": {
                 "version": system.os_version,
                 "name": system.os_name,
-                "build": 0,
+                "build": system.os_build,
                 "release": system.os_release,
                 "revision": "",
                 "bits": 64,
@@ -191,10 +207,10 @@ fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
             "gpu": [{
                 "model": system.gpu_model,
                 "vendor_id": system.gpu_vendor_id,
-                "device_id": 0,
-                "dedicated_video_memory": 0,
-                "shared_system_memory": 0,
-                "driver_version": null,
+                "device_id": system.gpu_device_id,
+                "dedicated_video_memory": system.gpu_dedicated_memory,
+                "shared_system_memory": system.gpu_shared_memory,
+                "driver_version": system.gpu_driver_version,
             }],
         },
         "preferences": {
@@ -385,8 +401,24 @@ fn encoder_kind(requested: &str) -> Option<EncoderKind> {
     match codec {
         "hevc" | "h265" => Some(EncoderKind::HevcHardware),
         "avc" | "h264" => Some(EncoderKind::H264Hardware),
+        #[cfg(windows)]
+        _ => windows_encoder_kind(codec),
+        #[cfg(not(windows))]
         _ => None,
     }
+}
+
+/// En Windows, Twitch pide los codificadores de OBS para la GPU que se le
+/// describe (`obs_nvenc_h264_tex`, `jim_hevc_nvenc`, `h265_texture_amf`,
+/// `obs_qsv11_hevc`…): el de esa GPU en Media Foundation hace lo mismo. AV1 no.
+#[cfg(windows)]
+fn windows_encoder_kind(name: &str) -> Option<EncoderKind> {
+    let gpu = ["nvenc", "amf", "qsv"].iter().any(|v| name.contains(v));
+    if !gpu || name.contains("av1") {
+        return None;
+    }
+    let hevc = name.contains("hevc") || name.contains("h265");
+    Some(if hevc { EncoderKind::HevcHardware } else { EncoderKind::H264Hardware })
 }
 
 /// La clave con su consulta original (p. ej. `bandwidthtest`) y `clientConfigId`.
@@ -589,6 +621,72 @@ mod tests {
         assert_eq!(body["client"]["name"], "midulive");
         assert_eq!(body["preferences"]["canvases"][1]["height"], 1920);
         assert!(body["capabilities"]["memory"]["total"].as_u64().unwrap() > 0);
+    }
+
+    /// Sin el modelo de la GPU (PCI) y la versión del controlador, Twitch responde
+    /// «invalid value for GPU Device ID (0)» o «did not send the GPU driver version».
+    #[cfg(windows)]
+    #[test]
+    fn el_cuerpo_describe_la_gpu_en_windows() {
+        let Some(device) = platform::d3d::Device::shared() else { return };
+        let body = post_body("k", &canvases());
+        let gpu = &body["capabilities"]["gpu"][0];
+        let adapter = device.adapter();
+        assert_eq!(gpu["model"], adapter.name.as_str());
+        assert_eq!(gpu["vendor_id"], adapter.vendor_id);
+        assert_eq!(gpu["device_id"], adapter.device_id);
+        assert_ne!(adapter.device_id, 0);
+        assert_eq!(gpu["driver_version"].as_str(), adapter.driver_version.as_deref());
+        assert!(gpu["driver_version"].is_string());
+        assert!(body["capabilities"]["system"]["build"].as_u64().unwrap() >= 10240);
+    }
+
+    /// Respuesta real de Twitch para una NVIDIA en Windows, con la clave cambiada.
+    #[cfg(windows)]
+    const NVENC: &str = r#"{
+        "meta": {"schema_version": "2025-01-25", "service": "IVS", "config_id": "abc-123"},
+        "ingest_endpoints": [
+            {"protocol": "RTMPS", "url_template": "rtmps://ingest.global-contribute.live-video.net/app/{stream_key}", "authentication": "live_server"}
+        ],
+        "encoder_configurations": [
+            {"type": "obs_nvenc_h264_tex", "width": 1920, "height": 1080, "canvas_index": 0, "framerate": {"numerator": 60, "denominator": 1},
+             "settings": {"bitrate": 6000, "bf": 3, "keyint_sec": 2, "lookahead": true, "preset": "p6", "profile": "high", "rate_control": "CBR"}},
+            {"type": "obs_nvenc_h264_tex", "width": 1280, "height": 720, "canvas_index": 0, "framerate": {"numerator": 60, "denominator": 1},
+             "settings": {"bitrate": 2500, "bf": 3, "keyint_sec": 2, "lookahead": true, "preset": "p6", "profile": "high", "rate_control": "CBR"}},
+            {"type": "obs_nvenc_h264_tex", "width": 852, "height": 480, "canvas_index": 0, "framerate": {"numerator": 30, "denominator": 1},
+             "settings": {"bitrate": 1000, "bf": 3, "keyint_sec": 2, "lookahead": false, "preset": "p5", "profile": "high", "rate_control": "CBR"}},
+            {"type": "obs_nvenc_h264_tex", "width": 640, "height": 360, "canvas_index": 0, "framerate": {"numerator": 30, "denominator": 1},
+             "settings": {"bitrate": 500, "bf": 3, "keyint_sec": 2, "lookahead": false, "preset": "p5", "profile": "main", "rate_control": "CBR"}},
+            {"type": "obs_nvenc_h264_tex", "width": 284, "height": 160, "canvas_index": 0, "framerate": {"numerator": 30, "denominator": 1},
+             "settings": {"bitrate": 200, "bf": 3, "keyint_sec": 2, "lookahead": false, "preset": "p5", "profile": "main", "rate_control": "CBR"}}
+        ],
+        "audio_configurations": {"live": [{"codec": "aac", "track_id": 0, "channels": 2, "settings": {"bitrate": 160}}], "vod": []}
+    }"#;
+
+    #[cfg(windows)]
+    #[test]
+    fn acepta_los_codificadores_de_obs_en_windows() {
+        let config: Config = serde_json::from_str(NVENC).unwrap();
+        let plan = plan(config, "live_user", &canvases()).unwrap();
+        assert_eq!(plan.summary(), "1080p H.264 · 720p H.264 · 480p H.264 · 360p H.264 · 160p H.264");
+        assert!(plan.tracks.iter().all(|t| t.kind == EncoderKind::H264Hardware && t.canvas == Canvas::Main));
+        assert_eq!(plan.tracks.iter().map(|t| t.divisor).collect::<Vec<_>>(), [1, 1, 2, 2, 2]);
+        assert_eq!(plan.tracks[3].profile, H264Profile::Main);
+        assert_eq!(plan.total_kbps(), 10_200);
+        let (h264, hevc) = (Some(EncoderKind::H264Hardware), Some(EncoderKind::HevcHardware));
+        for (name, kind) in [
+            ("jim_nvenc", h264),
+            ("obs_nvenc_hevc_tex", hevc),
+            ("jim_hevc_nvenc", hevc),
+            ("h264_texture_amf", h264),
+            ("h265_texture_amf", hevc),
+            ("obs_qsv11_v2", h264),
+            ("obs_qsv11_hevc", hevc),
+            ("obs_nvenc_av1_tex", None),
+            ("obs_x264", None),
+        ] {
+            assert_eq!(encoder_kind(name), kind, "{name}");
+        }
     }
 
     fn video(track: u8, ts_ms: u32) -> MediaPacket {
