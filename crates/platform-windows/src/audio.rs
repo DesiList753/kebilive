@@ -127,6 +127,9 @@ impl AudioCapture {
         let thread = std::thread::Builder::new()
             .name("midulive-audio".into())
             .spawn(move || {
+                // Como el mezclador: con la GUI, la cámara y el codificador ocupados,
+                // recoger tarde un paquete lo deja fuera de su bloque.
+                crate::process::set_thread_qos(crate::process::ThreadQos::UserInteractive);
                 // SAFETY: la sesión se crea, se usa y se suelta en este hilo.
                 match unsafe { Session::open(&source) } {
                     Ok(session) => {

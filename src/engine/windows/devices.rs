@@ -98,11 +98,25 @@ pub fn name_from_unique_id(id: &str) -> Option<String> {
     platform::audio::capture_endpoints().into_iter().find(|e| e.id == id).map(|e| e.name)
 }
 
+/// Margen entre la captura de una muestra y su sitio en la mezcla, el mismo que
+/// en macOS. El mezclador cierra cada bloque de 21 ms justo al acabar y descarta
+/// lo que llega después: un micrófono USB entrega sus paquetes de 10 ms entre 20 y
+/// 40 ms después de capturarlos, así que sin margen se perdía la mitad de la voz
+/// (10 ms de voz y 10-15 ms de ceros, una y otra vez).
+const CAPTURE_PLAYOUT: Duration = Duration::from_millis(50);
+
+/// Dónde va en la mezcla el primer frame de un bloque capturado `offset_ns` antes
+/// (o después) de `now`. Nunca en el pasado: un dispositivo que entrega muy tarde
+/// debe seguir sonando en vez de descartarse entero.
+fn playout_time(now: Instant, offset_ns: i64) -> Option<Instant> {
+    let offset = Duration::from_nanos(offset_ns.unsigned_abs());
+    let captured = if offset_ns < 0 { now.checked_sub(offset) } else { now.checked_add(offset) }?;
+    Some((captured + CAPTURE_PLAYOUT).max(now))
+}
+
 /// Pasa al mezclador un bloque capturado, con el instante de su primer frame.
 fn push_block(input: &AudioInput, block: &Block<'_>) {
-    let offset = Duration::from_nanos(block.offset_ns.unsigned_abs());
-    let now = Instant::now();
-    let at = if block.offset_ns < 0 { now.checked_sub(offset) } else { now.checked_add(offset) };
+    let at = playout_time(Instant::now(), block.offset_ns);
     let channels = block.channels;
     if block.rate == SAMPLE_RATE {
         input.push_interleaved(block.samples, channels, at);
@@ -379,5 +393,25 @@ impl Drop for AvCapture {
                 let _ = thread.join();
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn captured_audio_is_placed_ahead_of_its_late_delivery() {
+        let now = Instant::now();
+        // Un micrófono USB inalámbrico entrega el primer frame de cada paquete 18-29 ms tarde.
+        for late_ms in [0i64, 18, 29, 40] {
+            let at = playout_time(now, -late_ms * 1_000_000).unwrap();
+            assert_eq!(at, now - Duration::from_millis(late_ms as u64) + CAPTURE_PLAYOUT);
+            assert!(at > now, "{late_ms} ms: el paquete entero tiene que llegar antes de mezclarse");
+        }
+        // Muy tarde (Bluetooth, un driver lento): suena desde ya en vez de perderse.
+        assert_eq!(playout_time(now, -120_000_000), Some(now));
+        // Un reloj algo adelantado no lo retrasa de más.
+        assert_eq!(playout_time(now, 2_000_000), Some(now + Duration::from_millis(2) + CAPTURE_PLAYOUT));
     }
 }

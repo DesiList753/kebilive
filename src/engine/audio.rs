@@ -1024,6 +1024,37 @@ mod tests {
     }
 
     #[test]
+    fn late_packets_need_a_playout_margin() {
+        // Paquetes de 10 ms que llegan `late` después de capturarse (un micrófono USB
+        // en Windows: 18-40 ms). El mezclador cierra cada bloque justo al acabar:
+        // sin margen se pierde lo que aún no llegó; con 50 ms sale todo.
+        let packet = 480usize;
+        let late = Duration::from_millis(40);
+        for (margin, whole) in [(Duration::ZERO, false), (Duration::from_millis(50), true)] {
+            let input = AudioInput::default();
+            let origin = Instant::now();
+            let mut captured = 0usize;
+            let mut zeros = 0usize;
+            let blocks = 2 * SAMPLE_RATE as usize / BLOCK_FRAMES;
+            for block in 0..blocks {
+                let block_time = origin + sample_duration(block * BLOCK_FRAMES);
+                let mixed_at = block_time + sample_duration(BLOCK_FRAMES);
+                while origin + sample_duration(captured) + late <= mixed_at {
+                    input.push_interleaved(&[0.5; 480], 1, Some(origin + sample_duration(captured) + margin));
+                    captured += packet;
+                }
+                let mut mix = vec![0.; BLOCK_FRAMES * CHANNELS];
+                input.mix_into(&mut mix, block_time);
+                // Lo que corresponde a antes del primer paquete es silencio de verdad.
+                if block_time >= origin + margin + late {
+                    zeros += mix.iter().filter(|v| v.abs() < 1e-6).count();
+                }
+            }
+            assert_eq!(zeros == 0, whole, "margen {margin:?}: {zeros} muestras a cero");
+        }
+    }
+
+    #[test]
     fn clock_drift_is_absorbed_one_sample_at_a_time_without_dips() {
         // Un dispositivo que entrega muestras un 0,1 % más rápido (y otro más
         // lento) que el reloj del sistema durante 40 s: sin corrección acumularía
