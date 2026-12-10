@@ -64,7 +64,7 @@ Or by hand:
 
 Requires macOS 14 or later on Apple Silicon.
 
-**Windows** (10 or 11, x64): there is no download yet. Build it from source as shown below.
+**Windows** (10 version 2004 or later, or 11, x64): download `Midulive-…-windows-x64-setup.exe` from [Releases](https://github.com/midudev/midulive/releases/latest) and run it. It installs for your user, without administrator rights, and the next version installs over it. The `.zip` next to it runs without installing. Neither is signed yet, so the first time SmartScreen asks you to confirm (**More info → Run anyway**). Browser sources need the WebView2 Runtime, included in Windows 11.
 
 ## Build from source
 

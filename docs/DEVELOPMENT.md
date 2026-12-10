@@ -19,7 +19,7 @@ Requires Windows 10 or 11 on x64 (developed on Windows 11; CI also tests Windows
 
 ```sh
 cargo test -p midulive-platform-windows   # tests of the Windows layer (capture, encoders, WebView2…)
-./scripts/package-windows.sh              # dist/Midulive-X.Y.Z-windows-x64.zip and its SHA-256
+./scripts/package-windows.sh              # dist/: the installer (needs Inno Setup 6), the zip and their SHA-256
 ```
 
 `MIDULIVE_TEST_VIDEO=<file>` makes the platform tests also decode that video file. The `.exe` is a GUI program: `--selftest` and `--import-obs` print to the console they were started from (in PowerShell, add `| Out-Host` so it waits for them).
@@ -50,7 +50,7 @@ Environment variables with the same names work too, at build time or at run time
 ./scripts/release.sh --dry-run   # only build and zip the current version in dist/
 ```
 
-Releases are built and signed on the maintainer's Mac. No signing certificate or notarization key is stored on GitHub, and no CI builds releases.
+The macOS app is built, signed and notarized on the maintainer's Mac: no signing certificate or notarization key is stored on GitHub. The Windows build has nothing to sign, so GitHub Actions makes it once the release is published (see [Windows releases](#windows-releases)).
 
 `release.sh` commits `chore(release): v0.2.0` and runs `scripts/package.sh`, which signs the app with the hardened runtime, notarizes it and staples the ticket. It then pushes the commit with the tag `v0.2.0` and creates the GitHub release with `Midulive-X.Y.Z-macos-arm64.zip`, its SHA-256 and notes grouped from the conventional commits since the previous tag. Last, it points the Homebrew cask in [midudev/homebrew-tap](https://github.com/midudev/homebrew-tap) (`Casks/midulive.rb`) to the new version and its SHA-256. If anything fails before the push, it undoes the release commit.
 
@@ -68,6 +68,12 @@ It needs, on that Mac:
 
 Without the certificate or the profile, `--dry-run` still builds an ad-hoc signed app, but `release.sh` refuses to publish it.
 
+### Windows releases
+
+When a release is published, [`.github/workflows/release-windows.yml`](../.github/workflows/release-windows.yml) checks out its tag on a Windows runner, installs Inno Setup, runs `scripts/package-windows.sh` and attaches `Midulive-X.Y.Z-windows-x64-setup.exe`, `Midulive-X.Y.Z-windows-x64.zip` and their SHA-256 files to the release, about 20 minutes later. It needs the repository secret `MIDULIVE_TWITCH_CLIENT_ID` (the value in `.env.local`) and, if YouTube sign-in should work out of the box, `MIDULIVE_YOUTUBE_CLIENT_ID` and `MIDULIVE_YOUTUBE_CLIENT_SECRET`. To add the Windows build to a release published earlier, or to retry it, run the workflow by hand with the tag.
+
+The installer ([`resources/windows/installer.iss`](../resources/windows/installer.iss)) installs for the current user in `%LOCALAPPDATA%\Programs\Midulive`, without administrator rights, adds Midulive to the Start menu and installs newer versions over the old one. Uninstalling keeps settings and logs. Neither the installer nor the `.exe` is signed, so SmartScreen warns the first time they are opened.
+
 ### How the app updates
 
 The installed app asks GitHub for the latest release when it opens and every 6 hours (**Settings → General → Check for updates**, or **Midulive → Check for Updates…**). If it's newer, an **Update** button shows up in the title bar. Clicking it (never while streaming or recording) downloads the zip, checks its SHA-256 and requires the app inside to be signed by the same Developer ID team and notarized by Apple, so neither GitHub nor the network can slip in another app. The app then quits and relaunches itself with `--finish-update`, which waits for it to close, swaps the new bundle into place in one atomic step (`renamex_np`) and opens it. The swap happens only after the app quits because macOS revokes the permissions of a running app whose bundle changes on disk. If the app can't be replaced from where it is (translocated or not writable), the button opens the release page instead.
@@ -76,7 +82,7 @@ The profile remembers the last version that opened it (`last_version`). When a n
 
 The download and verification have a network test (`cargo test -- --ignored downloads_and_verifies_the_latest_release`), and `MIDULIVE_UPDATE_FROM` (see Diagnostics) rehearses the whole update against the latest release.
 
-Windows has no release job yet: `./scripts/package-windows.sh` builds the zip locally. The `.exe` is not signed, so SmartScreen warns the first time it is opened.
+On Windows there is no signature to check a download against, so the app doesn't install anything itself: it only offers releases that include `Midulive-X.Y.Z-windows-x64.zip`, and the **Update** button opens the release page to download the installer.
 
 ## Website
 
@@ -88,7 +94,7 @@ cd web && npx cf deploy .   # set CLOUDFLARE_ACCOUNT_ID if your login has severa
 
 ## Diagnostics
 
-The app logs to `~/Library/Logs/Midulive/midulive.log` (`MIDULIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `MIDULIVE_CONFIG_DIR` uses an alternative settings folder.
+The app logs to `~/Library/Logs/Midulive/midulive.log`, or `%LOCALAPPDATA%\Midulive\Logs\midulive.log` on Windows (`MIDULIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `MIDULIVE_CONFIG_DIR` uses an alternative settings folder.
 
 `MIDULIVE_UPDATE_FROM=0.1.0` makes the app look for updates as if it were that version, to rehearse an update against the latest release.
 
