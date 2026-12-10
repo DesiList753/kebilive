@@ -1,0 +1,50 @@
+name: CI
+
+# Compila y pasa las pruebas en macOS y en Windows en cada push y en cada PR:
+# lo que se cambie para un sistema no puede romper el otro sin que se vea aquí.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            platform: midulive-platform
+          - name: Windows
+            os: windows-latest
+            platform: midulive-platform-windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --locked --all-targets
+
+      # Cada sistema prueba su capa de plataforma; la del otro ni se compila.
+      - name: Test
+        run: cargo test --locked
+
+      - name: Test platform layer
+        run: cargo test --locked -p ${{ matrix.platform }}
