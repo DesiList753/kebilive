@@ -2,26 +2,24 @@
 
 ## Getting started
 
-1. Open **Settings → Stream** (`⌘,`), paste the stream key of each platform and turn it on. For Twitch and YouTube, **Connect** fills it in for you.
-2. Add sources with **+** in the Sources panel. Drag them in the preview to move and resize (they snap to edges and center; hold `Shift` to resize freely).
-3. Hold **Start Streaming** until it fills up (or press `⇧⌘S`). Stopping works the same way.
+1. Open **Settings → Stream** (`Ctrl+,`), paste the stream key of each platform and turn it on. For Twitch and YouTube, **Connect** fills it in for you.
+2. Add sources with **+** in the Sources panel. Drag them in the preview to move and resize (they snap to edges and center; hold `Shift` to resize freely, or `Alt` on a corner to crop).
+3. Hold **Start Streaming** until it fills up (or press `Ctrl+Shift+S`). Stopping works the same way.
 
-macOS asks for camera, microphone and screen recording permission the first time each one is used. Windows doesn't ask, unless camera or microphone access is turned off in **Settings → Privacy & security**.
+Windows doesn't ask for permission to use the screen, camera or microphone, unless camera or microphone access is turned off in **Settings → Privacy & security**.
 
 ## Shortcuts
 
 | Keys | Action |
 | --- | --- |
-| `⇧⌘S` | Start / stop streaming |
-| `⇧⌘R` | Start / stop recording |
-| `⌘1` … `⌘9` | Switch scene |
-| `⌘,` | Settings |
-| `⌘Z` / `⇧⌘Z` | Undo / redo |
-| `⌘C` / `⌘V` | Copy / paste a scene or source |
+| `Ctrl+Shift+S` | Start / stop streaming |
+| `Ctrl+Shift+R` | Start / stop recording |
+| `Ctrl+1` … `Ctrl+9` | Switch scene (hold `Ctrl` to see each scene's number) |
+| `Ctrl+,` | Settings |
+| `Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z` | Undo / redo |
+| `Ctrl+C` / `Ctrl+V` | Copy / paste a scene or source |
 | Arrows | Nudge the selected source |
-| `⌘+` / `⌘-` | Chat text size |
-
-On Windows, `⌘` is `Ctrl`.
+| `Ctrl++` / `Ctrl+-` | Chat text size |
 
 ## Destinations
 
@@ -45,7 +43,7 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 ## Twitch
 
 - **Connect to Twitch** (Settings → Stream → Twitch) opens the browser to authorize Midulive; no password is ever typed in the app. The stream key, chat and stream info (title, category, tags, language) appear in the side panel.
-- **Enhanced Broadcasting**: Twitch picks the qualities it wants for your Mac; Midulive encodes them all on the Media Engine and sends them over one connection. With **Dual Format** it also sends the vertical canvas.
+- **Enhanced Broadcasting**: Twitch picks the qualities it wants for your graphics card; Midulive encodes them all with the card's hardware encoder (NVENC, AMF or Quick Sync) and sends them over one connection. With **Dual Format** it also sends the vertical canvas.
 - **Test mode**: Twitch receives the stream (Enhanced Broadcasting included) but doesn't publish it or notify followers. Check the result in Twitch Inspector.
 - Chat moderation commands (`/ban`, `/slow`, `/raid`…) autocomplete as you type.
 
@@ -61,33 +59,26 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 
 ## Effects and sources
 
-- **Effects** for any source with an image: rounded or circular mask, border, shadow and **background removal** for cameras (no green screen). On Windows, background removal runs on the graphics card and needs an up-to-date Windows 11; elsewhere the camera stays whole.
+- **Effects** for any source with an image: rounded or circular mask, border, shadow and **background removal** for cameras (no green screen). Background removal runs with Windows ML on the graphics card and needs an up-to-date Windows 11; on older versions the camera stays whole.
 - **Scenes** switch with a cut, fade or fade through black, from 150 ms to 1.5 s.
-- **Browser source**: any `http(s)` URL or local HTML file, with a transparent background and custom CSS, at 10–60 fps. It only runs while visible in some scene. Page audio is not captured.
-- **Screen captures leave out macOS notifications** (banners and Notification Center), so a private message never shows up on stream or in a recording. You still see them. Turn it off in Settings → General.
+- **Browser source**: any `http(s)` URL or local HTML file, with a transparent background and custom CSS, at 10–60 fps, through the WebView2 Runtime (included in Windows 11). It only runs while visible in some scene. Page audio is not captured.
+- **PC audio** captures everything that plays through the default output device.
 
 ## Recording
 
-`⇧⌘R` records to MP4 or FLV, reusing the stream's encoded video (no second encode). The MP4 is finalized every few minutes, so a crash or power cut keeps everything up to that point. Recording stops cleanly if less than 2 GB of disk space is left.
+`Ctrl+Shift+R` records to MP4 or FLV, reusing the stream's encoded video (no second encode). The MP4 is finalized every few minutes, so a crash or power cut keeps everything up to that point. Recording stops cleanly if less than 2 GB of disk space is left.
 
 ## Staying live
 
 - **Adaptive bitrate**: if your upload can't keep up, the bitrate drops until the network recovers, then climbs back. A single slow destination drops frames without hurting the others.
-- Cameras, microphones, screen and system audio captures reopen by themselves if macOS stops them or a device is unplugged. A lost encoder session is recreated without cutting the stream.
+- Cameras, microphones, screen and PC audio captures reopen by themselves if Windows stops them or a device is unplugged. A lost encoder session is recreated without cutting the stream.
 - **Pre-flight checks** warn about a muted or silent mic, a black source or a destination without a key.
 - **Controls → Resync audio and video** flushes the send queues and restarts from a keyframe.
-- The status bar shows GPU usage and whether compositing and encoding really run on the GPU and hardware. Click it for details and one-click fixes.
+- The status bar shows GPU usage and whether compositing and encoding really run on the graphics card. Click it for details and one-click fixes.
 
 ## Importing from OBS
 
-With Midulive closed:
-
-```sh
-/Applications/Midulive.app/Contents/MacOS/midulive --import-obs --dry-run   # preview
-/Applications/Midulive.app/Contents/MacOS/midulive --import-obs             # import
-```
-
-On Windows, from PowerShell in the folder where you unzipped Midulive (`| Out-Host` makes PowerShell wait until it finishes):
+With Midulive closed, from PowerShell in the folder where Midulive is (`%LOCALAPPDATA%\Programs\Midulive` if you used the installer, or wherever you unzipped it). `| Out-Host` makes PowerShell wait until it finishes:
 
 ```powershell
 .\Midulive.exe --import-obs --dry-run | Out-Host   # preview
@@ -98,6 +89,5 @@ Imports the active OBS profile and scene collection: canvas, encoder, bitrates, 
 
 ## Files
 
-- Settings: `~/Library/Application Support/Midulive/config.json` (permissions `600`: it holds your stream keys).
-- Log: `~/Library/Logs/Midulive/midulive.log`.
-- On Windows: settings in `%APPDATA%\Midulive\config.json` and the log in `%LOCALAPPDATA%\Midulive\Logs\midulive.log`.
+- Settings: `%APPDATA%\Midulive\config.json`. It holds your stream keys: don't share it.
+- Log: `%LOCALAPPDATA%\Midulive\Logs\midulive.log`.

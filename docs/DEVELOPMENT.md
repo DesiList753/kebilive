@@ -1,25 +1,14 @@
 # Development
 
-Requires macOS 14 or later and stable Rust.
+Requires Windows 10 or 11 on x64 (developed on Windows 11; CI also tests Windows Server 2022, from the Windows 10 generation) and stable Rust with the MSVC toolchain: Visual Studio Build Tools with the C++ workload and the Windows SDK. Browser sources need the WebView2 Runtime, included in Windows 11. The scripts run from Git Bash, which comes with Git for Windows.
 
 ```sh
-cargo run --release          # run
-cargo test                   # tests, including UI tests in a headless window (run them in debug)
-./scripts/bundle.sh          # build dist/Midulive.app, sign it and install it in /Applications
-./scripts/make-icon.py       # regenerate the pixel-art icon (resources/AppIcon.icns and the Windows .ico)
-./scripts/licenses.sh        # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
-./scripts/release.sh 0.2.0   # publish a release (see below)
-```
-
-`bundle.sh` signs with the **Developer ID Application** certificate in your keychain, or else the first code-signing identity (or `MIDULIVE_SIGN_IDENTITY`), so macOS keeps camera, mic and screen permissions between builds. If Midulive is open, the new build is installed as soon as you quit it.
-
-### Windows
-
-Requires Windows 10 or 11 on x64 (developed on Windows 11; CI also tests Windows Server 2022, from the Windows 10 generation), stable Rust with the MSVC toolchain (Visual Studio Build Tools with the C++ workload and the Windows SDK) and, for browser sources, the WebView2 Runtime (included in Windows 11). The same `cargo run --release` and `cargo test` work; the scripts run from Git Bash:
-
-```sh
+cargo run --release                       # run
+cargo test                                # tests, including UI tests in a headless window (run them in debug)
 cargo test -p midulive-platform-windows   # tests of the Windows layer (capture, encoders, WebView2…)
 ./scripts/package-windows.sh              # dist/: the installer (needs Inno Setup 6), the zip and their SHA-256
+./scripts/make-icon.py                    # regenerate the pixel-art icon (resources/windows/AppIcon.ico)
+./scripts/licenses.sh                     # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
 ```
 
 `MIDULIVE_TEST_VIDEO=<file>` makes the platform tests also decode that video file. The `.exe` is a GUI program: `--selftest` and `--import-obs` print to the console they were started from (in PowerShell, add `| Out-Host` so it waits for them).
@@ -41,67 +30,34 @@ Environment variables with the same names work too, at build time or at run time
 
 ## Continuous integration
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds and tests on macOS, Windows and Windows Server 2022 on every push and pull request. GitHub's machines have no GPU: on Windows, Direct3D falls back to software rendering (WARP), so the tests convert and encode video on the CPU. On macOS it skips `lee_el_uso_de_gpu`, because the virtual machine doesn't report GPU usage.
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds and tests on the latest Windows and on Windows Server 2022 on every push and pull request. GitHub's machines have no GPU: Direct3D falls back to software rendering (WARP), so the tests convert and encode video on the CPU.
 
 ## Releases
 
-```sh
-./scripts/release.sh 0.2.0       # build, sign, notarize and publish v0.2.0
-./scripts/release.sh --dry-run   # only build and zip the current version in dist/
-```
+1. Bump `version` in `Cargo.toml` and run `cargo check` so `Cargo.lock` follows.
+2. Commit it as `chore(release): vX.Y.Z` and push it.
+3. Publish the release on GitHub with the tag `vX.Y.Z`, for example with `gh release create vX.Y.Z --generate-notes`.
 
-The macOS app is built, signed and notarized on the maintainer's Mac: no signing certificate or notarization key is stored on GitHub. The Windows build has nothing to sign, so GitHub Actions makes it once the release is published (see [Windows releases](#windows-releases)).
-
-`release.sh` commits `chore(release): v0.2.0` and runs `scripts/package.sh`, which signs the app with the hardened runtime, notarizes it and staples the ticket. It then pushes the commit with the tag `v0.2.0` and creates the GitHub release with `Midulive-X.Y.Z-macos-arm64.zip`, its SHA-256 and notes grouped from the conventional commits since the previous tag. Last, it points the Homebrew cask in [midudev/homebrew-tap](https://github.com/midudev/homebrew-tap) (`Casks/midulive.rb`) to the new version and its SHA-256. If anything fails before the push, it undoes the release commit.
-
-It needs, on that Mac:
-
-- The **Developer ID Application** certificate, with its private key, in the login keychain.
-- notarytool credentials in the keychain, saved once from an App Store Connect API key of the same team (the `.p8` can be deleted afterwards):
-
-  ```sh
-  xcrun notarytool store-credentials midulive --key AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --issuer <issuer-id>
-  ```
-
-  To use another profile name, set `MIDULIVE_NOTARY_PROFILE`.
-- `MIDULIVE_TWITCH_CLIENT_ID` in `.env.local` (see above), and `gh` signed in with push access to `midudev/homebrew-tap`.
-
-Without the certificate or the profile, `--dry-run` still builds an ad-hoc signed app, but `release.sh` refuses to publish it.
-
-### Windows releases
-
-When a release is published, [`.github/workflows/release-windows.yml`](../.github/workflows/release-windows.yml) checks out its tag on a Windows runner, installs Inno Setup, runs `scripts/package-windows.sh` and attaches `Midulive-X.Y.Z-windows-x64-setup.exe`, `Midulive-X.Y.Z-windows-x64.zip` and their SHA-256 files to the release, about 20 minutes later. It needs the repository secret `MIDULIVE_TWITCH_CLIENT_ID` (the value in `.env.local`) and, if YouTube sign-in should work out of the box, `MIDULIVE_YOUTUBE_CLIENT_ID` and `MIDULIVE_YOUTUBE_CLIENT_SECRET`. To add the Windows build to a release published earlier, or to retry it, run the workflow by hand with the tag.
+When a release is published, [`.github/workflows/release-windows.yml`](../.github/workflows/release-windows.yml) checks out its tag on a Windows runner, installs Inno Setup, runs `scripts/package-windows.sh` and attaches `Midulive-X.Y.Z-windows-x64-setup.exe`, `Midulive-X.Y.Z-windows-x64.zip` and their SHA-256 files to the release, about 20 minutes later. It stops if the tag and the version in `Cargo.toml` don't match. It needs the repository secret `MIDULIVE_TWITCH_CLIENT_ID` (the value in `.env.local`) and, if YouTube sign-in should work out of the box, `MIDULIVE_YOUTUBE_CLIENT_ID` and `MIDULIVE_YOUTUBE_CLIENT_SECRET`. To retry it, or to add the build to a release published earlier, run the workflow by hand with the tag.
 
 The installer ([`resources/windows/installer.iss`](../resources/windows/installer.iss)) installs for the current user in `%LOCALAPPDATA%\Programs\Midulive`, without administrator rights, adds Midulive to the Start menu and installs newer versions over the old one. Uninstalling keeps settings and logs. Neither the installer nor the `.exe` is signed, so SmartScreen warns the first time they are opened.
 
 ### How the app updates
 
-The installed app asks GitHub for the latest release when it opens and every 6 hours (**Settings → General → Check for updates**, or **Midulive → Check for Updates…**). If it's newer, an **Update** button shows up in the title bar. Clicking it (never while streaming or recording) downloads the zip, checks its SHA-256 and requires the app inside to be signed by the same Developer ID team and notarized by Apple, so neither GitHub nor the network can slip in another app. The app then quits and relaunches itself with `--finish-update`, which waits for it to close, swaps the new bundle into place in one atomic step (`renamex_np`) and opens it. The swap happens only after the app quits because macOS revokes the permissions of a running app whose bundle changes on disk. If the app can't be replaced from where it is (translocated or not writable), the button opens the release page instead.
+The app asks GitHub for the latest release of this repository when it opens and every 6 hours (**Settings → General → Check for updates**). It only offers releases that include `Midulive-X.Y.Z-windows-x64.zip` and its SHA-256. If one is newer, an **Update** button shows up in the title bar and opens the release page to download the installer: without a code signature there is nothing to check a download against, so the app doesn't install anything by itself.
 
 The profile remembers the last version that opened it (`last_version`). When a newer one opens it, the app reads the notes of every release in between from GitHub and shows them as a timeline, so skipping versions loses nothing. Profiles saved before that field existed count as coming from 0.4.0. Without network, it tries again the next time.
 
-The download and verification have a network test (`cargo test -- --ignored downloads_and_verifies_the_latest_release`), and `MIDULIVE_UPDATE_FROM` (see Diagnostics) rehearses the whole update against the latest release.
-
-On Windows there is no signature to check a download against, so the app doesn't install anything itself: it only offers releases that include `Midulive-X.Y.Z-windows-x64.zip`, and the **Update** button opens the release page to download the installer.
-
-## Website
-
-[`web/`](../web) is the site at [midu.live](https://midu.live): plain HTML, CSS and JS, served by a static-assets Cloudflare Worker ([`web/cloudflare.config.ts`](../web/cloudflare.config.ts)). Cloudflare's Git integration (Workers Builds) publishes it on every push to `main` that touches `web/`. Preview it with any static server and publish it by hand with:
-
-```sh
-cd web && npx cf deploy .   # set CLOUDFLARE_ACCOUNT_ID if your login has several accounts
-```
-
 ## Diagnostics
 
-The app logs to `~/Library/Logs/Midulive/midulive.log`, or `%LOCALAPPDATA%\Midulive\Logs\midulive.log` on Windows (`MIDULIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `MIDULIVE_CONFIG_DIR` uses an alternative settings folder.
+The app logs to `%LOCALAPPDATA%\Midulive\Logs\midulive.log` (`MIDULIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `MIDULIVE_CONFIG_DIR` uses an alternative settings folder.
 
-`MIDULIVE_UPDATE_FROM=0.1.0` makes the app look for updates as if it were that version, to rehearse an update against the latest release.
+`MIDULIVE_UPDATE_FROM=0.1.0` makes the app look for updates as if it were that version.
 
-`MIDULIVE_FAULTS` simulates failures to rehearse recovery (seconds after each capture starts; each happens once): `screen-stop`, `camera-stall`, `mic-stall`.
+`MIDULIVE_FAULTS` simulates failures to rehearse recovery (seconds after each capture starts; each happens once): `screen-stop`, `camera-stall`, `mic-stall`. In PowerShell:
 
-```sh
-open -n -a /Applications/Midulive.app --env MIDULIVE_FAULTS=screen-stop=15,camera-stall=20,mic-stall=25
+```powershell
+$env:MIDULIVE_FAULTS = "screen-stop=15,camera-stall=20,mic-stall=25"; cargo run --release
 ```
 
 End-to-end test without the UI (composites, encodes, records and streams):
@@ -124,11 +80,11 @@ cargo test --release ui_frame_costs -- --ignored --nocapture               # CPU
 
 ## How it stays light
 
-- Capture, compositing, preview and encoding share the same IOSurface buffers: video never goes through the CPU. The Metal compositor writes NV12, the format the encoder takes.
+- Screen and window capture (Windows.Graphics.Capture) and compositing (Direct3D 11) work on GPU textures. The Direct3D video processor scales each frame and converts it to NV12 on the GPU, and only that finished frame is copied for the Media Foundation encoder, which runs on the graphics card (NVENC, AMF or Quick Sync). Without a video processor (Direct3D without a GPU, as in virtual machines) the conversion runs on the CPU.
 - An unchanged scene isn't recomposited; a still web page doesn't count as a change.
-- Expensive work only exists while used: the vertical encoder, person segmentation and each web page. With no preview, stream or recording, screen capture drops to 1 fps and the camera eventually stops.
+- Expensive work only exists while used: the vertical encoder, person segmentation and each web page. With no preview, stream or recording, screen and camera frames aren't even copied.
 - The preview renders at its on-screen size and pauses when the window is hidden. Window panels are cached views, so neither preview frames nor meters rebuild them (`vendor/gpui-pre` carries two GPUI performance patches, see its `MIDULIVE.md`).
-- Text, countdowns and chat messages are rasterized with CoreGraphics, off the compositing thread.
+- Text, countdowns and chat messages are rasterized with DirectWrite; chat cards are prepared off the compositing thread.
 - Own RTMP/RTMPS client and MP4/FLV muxers, no ffmpeg. Each destination writes straight from the shared packet buffer.
 - Chat clients and dropped destinations sleep until there is something to do.
 
@@ -140,28 +96,25 @@ src/
   i18n.rs              English / Spanish UI text
   engine/
     core.rs            compositing thread (two canvases, transitions), encoding, adaptive bitrate, stats
-    compositor.rs      Metal → NV12 compositing (masks, borders, shadows, person cutout)
-    segment.rs         background removal with Vision
-    browser.rs         browser source (offscreen WKWebView)
-    devices.rs         ScreenCaptureKit (screen, window, audio) and AVFoundation (camera, mic)
-    video_encoder.rs   VideoToolbox (H.264 / HEVC)
     enhanced.rs        Twitch Enhanced Broadcasting (multitrack Enhanced RTMP)
-    audio.rs           mixer and AAC (AudioToolbox)
+    audio.rs           mixer and AAC (Media Foundation)
     rtmp.rs, flv.rs    RTMP(S) client, FLV / AMF0
     output.rs          multistream fan-out with reconnection
     recorder.rs        MP4 / FLV recording
+    windows/           the engine pieces that talk to Windows: compositor (Direct3D 11, with masks,
+                       borders, shadows and the person cutout), devices (screen, window, camera, mic
+                       and PC audio), video_encoder (Media Foundation H.264 / HEVC), segment
+                       (background removal with Windows ML), browser (WebView2), media (video files)
   twitch/              OAuth (device code), Helix API, IRC chat, chat commands
   youtube/             OAuth (PKCE, local port), Data API, chat polling
   ui/                  GPUI interface
 vendor/gpui-pre/       GPUI 0.3.12 with performance patches (see its MIDULIVE.md)
-crates/platform/       safe wrappers over macOS frameworks: all `unsafe` FFI lives here
-crates/platform-windows/  the same for Windows: Windows.Graphics.Capture, Direct3D 11, Media Foundation,
-                       WASAPI, DirectWrite, WebView2 and Windows ML (background removal)
-src/engine/windows/    Windows versions of the engine modules that talk to the system (compositor,
-                       devices, encoder, browser…), swapped in at compile time with `#[path]`
+crates/platform-windows/  safe wrappers over the Windows APIs: Windows.Graphics.Capture, Direct3D 11,
+                       Media Foundation, WASAPI, DirectWrite, WebView2 and Windows ML. All `unsafe`
+                       FFI lives here
 ```
 
-The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (C calls, Objective-C methods `objc2` doesn't cover yet, delegates, `CVPixelBuffer` memory) lives in `crates/platform`, with a `SAFETY` comment on every block (`cargo clippy -p midulive-platform -- -W clippy::undocumented_unsafe_blocks`). On Windows the same goes for `crates/platform-windows`, which the app uses under the name `platform`.
+The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (Win32 and COM calls, WinRT, texture memory) lives in `crates/platform-windows`, which the app uses under the name `platform`, with a `SAFETY` comment on every block (`cargo clippy -p midulive-platform-windows -- -W clippy::undocumented_unsafe_blocks`).
 
 ## Translations
 
@@ -169,4 +122,4 @@ Every visible string carries both languages next to the code that uses it: `tr("
 
 ## Third-party licenses
 
-[`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) lists the licenses of every Rust crate in the app (macOS and Windows), the Lucide icons (ISC), the person segmentation model used on Windows (Apache-2.0) and the trademark notice for platform logos; `bundle.sh` and `package-windows.sh` copy it into the app. Regenerate it with `./scripts/licenses.sh` (needs `cargo install --locked cargo-about --features cli`). `vendor/gpui-pre` is a copy of GPUI (Apache-2.0) with the changes described in its `MIDULIVE.md`.
+[`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) lists the licenses of every Rust crate in the app, the Lucide icons (ISC), the person segmentation model (Apache-2.0) and the trademark notice for platform logos; `package-windows.sh` copies it into the app. Regenerate it with `./scripts/licenses.sh` (needs `cargo install --locked cargo-about --features cli`). `vendor/gpui-pre` is a copy of GPUI (Apache-2.0) with the changes described in its `MIDULIVE.md`.
