@@ -1,0 +1,61 @@
+name: Windows release
+
+# Las versiones salen del Mac del mantenedor (scripts/release.sh), que firma y
+# notariza la de macOS. La de Windows no lleva firma ni clave que guardar, así que
+# se compila aquí: al publicarse una release se le añaden el instalador, el zip y
+# sus SHA-256. A mano (Run workflow) se añade a una versión ya publicada.
+#
+# Necesita el secreto MIDULIVE_TWITCH_CLIENT_ID (el mismo de .env.local); los de
+# YouTube (MIDULIVE_YOUTUBE_CLIENT_ID y MIDULIVE_YOUTUBE_CLIENT_SECRET) son opcionales.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Versión publicada a la que añadir la compilación de Windows (por ejemplo, v0.4.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.TAG }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Package
+        shell: bash
+        env:
+          MIDULIVE_TWITCH_CLIENT_ID: ${{ secrets.MIDULIVE_TWITCH_CLIENT_ID }}
+          MIDULIVE_YOUTUBE_CLIENT_ID: ${{ secrets.MIDULIVE_YOUTUBE_CLIENT_ID }}
+          MIDULIVE_YOUTUBE_CLIENT_SECRET: ${{ secrets.MIDULIVE_YOUTUBE_CLIENT_SECRET }}
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "::error::Cargo.toml tiene la versión $VERSION y la etiqueta es $TAG"
+            exit 1
+          fi
+          ./scripts/package-windows.sh
+          if [ ! -f "dist/Midulive-$VERSION-windows-x64-setup.exe" ]; then
+            echo "::error::No se hizo el instalador"
+            exit 1
+          fi
+
+      - name: Upload to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/Midulive-*-windows-x64* --clobber
