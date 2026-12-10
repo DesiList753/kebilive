@@ -1079,6 +1079,23 @@ impl VisualTestContext {
         self.background_executor.run_until_parked();
     }
 
+    /// Midulive: la zona de control de la ventana (minimizar, maximizar, cerrar o
+    /// arrastrar) bajo `position`, la misma que Windows obtiene con `WM_NCHITTEST`.
+    pub fn window_control_at(&mut self, position: Point<Pixels>) -> Option<crate::WindowControlArea> {
+        self.simulate_mouse_move(position, None, Modifiers::default());
+        let take = |window: &mut Window| {
+            window.platform_window.as_test().unwrap().0.lock().hit_test_window_control_callback.take()
+        };
+        let mut callback = self.cx.update_window(self.window, |_, window, _| take(window)).unwrap()?;
+        let area = callback();
+        self.cx
+            .update_window(self.window, |_, window, _| {
+                window.platform_window.as_test().unwrap().0.lock().hit_test_window_control_callback = Some(callback);
+            })
+            .unwrap();
+        area
+    }
+
     /// Simulates the user closing the window.
     /// Returns true if the window was closed.
     pub fn simulate_close(&mut self) -> bool {

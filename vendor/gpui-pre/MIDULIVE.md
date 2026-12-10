@@ -1,8 +1,10 @@
 # gpui-pre 0.3.12 parcheado
 
-Copia de `gpui-pre` 0.3.12 (crates.io) con dos cambios de rendimiento. Sólo incluye lo
-necesario para compilar la librería (sin ejemplos, tests ni benchmarks). Archivos tocados:
-`src/tab_stop.rs`, `src/view.rs`, `src/window.rs` y `src/text_system/line_layout.rs`.
+Copia de `gpui-pre` 0.3.12 (crates.io) con dos cambios de rendimiento y un arreglo para
+Windows. Sólo incluye lo necesario para compilar la librería (sin ejemplos, tests ni
+benchmarks). Archivos tocados: `src/tab_stop.rs`, `src/view.rs`, `src/window.rs` y
+`src/text_system/line_layout.rs` (y, sólo para tests, `src/app/test_context.rs` y
+`src/platform/test/window.rs`).
 
 ## 1. Registro de elementos enfocables (`tab_stop.rs`)
 
@@ -47,9 +49,25 @@ Lo comprueban los tests `live_tick_only_rebuilds_the_live_stats` (sólo se rehac
 columnas que cambian) y `a_reused_dock_column_keeps_its_clicks` (una columna reutilizada
 mientras se rehace el panel sigue recibiendo clics y abre su menú).
 
+## 3. Botones de la ventana en una vista cacheada (`window.rs`)
+
+En Windows, los botones de minimizar, maximizar y cerrar de `TitleBar` (gpui-component) no
+tienen acción propia: marcan su zona con `window_control_area` y la ventana responde a
+`WM_NCHITTEST` con `HTMINBUTTON`, `HTMAXBUTTON` o `HTCLOSE`, así que es Windows quien
+minimiza, maximiza o cierra. Esas zonas se guardan en `window_control_hitboxes` al pintar,
+pero `reuse_paint` no las copiaba: con la barra superior de Midulive en una vista cacheada,
+desde el segundo frame no quedaba ninguna y los tres botones no hacían nada (en macOS los
+semáforos son del sistema y no les afecta).
+
+Ahora `PaintIndex` también cuenta `window_control_hitboxes` y `reuse_paint` las copia con
+las hitboxes reutilizadas, que conservan su id. Lo comprueba el test
+`the_cached_title_bar_keeps_its_window_controls` con `VisualTestContext::window_control_at`,
+que pregunta lo mismo que `WM_NCHITTEST`.
+
 ## Al actualizar gpui-kit
 
 Si gpui-kit pasa a otra versión de `gpui-pre`, el parche deja de aplicarse (cargo avisa de
 que no se usa). Borra `vendor/gpui-pre` y la sección `[patch.crates-io]` de `Cargo.toml`, o
 vuelve a copiar la nueva versión y aplica de nuevo los cambios (buscan «Midulive» en los
-comentarios de `view.rs`, `window.rs` y `line_layout.rs`, y `tab_stop.rs` entero).
+comentarios de `view.rs`, `window.rs`, `line_layout.rs`, `app/test_context.rs` y
+`platform/test/window.rs`, y `tab_stop.rs` entero).

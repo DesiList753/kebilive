@@ -5,7 +5,7 @@ use super::main_view::{HOLD_TO_TOGGLE, Shell};
 use crate::config::{Canvas, Config, Source, SourceKind};
 use gpui_kit::{
     AppContext as _, Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext,
-    WindowBounds, WindowOptions, point, px, size,
+    WindowBounds, WindowControlArea, WindowOptions, point, px, size,
 };
 
 fn config_with_box() -> (Config, u64) {
@@ -264,6 +264,50 @@ fn a_reused_dock_column_keeps_its_clicks(cx: &mut TestAppContext) {
     let first = point(button.origin.x + px(40.), button.origin.y + button.size.height + px(20.));
     cx.simulate_click(first, Modifiers::default());
     main.read_with(&cx, |m, _| assert_eq!(m.config.audio.mic_device, None, "el clic llega al menú del mezclador"));
+    main.update(&mut cx, |m, _| m.engine.shutdown());
+}
+
+/// La barra superior es una vista cacheada: en los frames que la reutilizan,
+/// sus zonas de control de la ventana siguen ahí. En Windows es el propio
+/// sistema quien minimiza, maximiza o cierra al pulsar en ellas.
+#[gpui_kit::test]
+fn the_cached_title_bar_keeps_its_window_controls(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let (config, _) = config_with_box();
+    let width = 1320.;
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(width), px(860.)),
+        })),
+        ..WindowOptions::default()
+    };
+    let (handle, shell) = cx
+        .update(|cx| gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(config, window, cx))))
+        .expect("open window");
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let mut cx = VisualTestContext::from_window(handle, cx);
+    let draw = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        })
+    };
+    let y = px(super::main_view::TOP_HEIGHT / 2.);
+    for frame in 0..3 {
+        // El segundo dibujo reutiliza la barra (el primero puede rehacerla si el ratón la tocó).
+        draw(&mut cx);
+        draw(&mut cx);
+        let middle = cx.window_control_at(point(px(width / 2.), y));
+        assert_eq!(middle, Some(WindowControlArea::Drag), "frame {frame}: la barra arrastra la ventana");
+        // gpui-component sólo dibuja los botones en Windows (en macOS son los semáforos del sistema).
+        if cfg!(windows) {
+            let corner = cx.window_control_at(point(px(width - 8.), y));
+            assert_eq!(corner, Some(WindowControlArea::Close), "frame {frame}: el botón de cerrar");
+        }
+    }
     main.update(&mut cx, |m, _| m.engine.shutdown());
 }
 
