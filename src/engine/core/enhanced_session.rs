@@ -641,10 +641,27 @@ pub(super) mod tests {
         }
     }
 
+    /// ¿Codifican en la GPU H.264 y HEVC? Sin ella (como en el CI) no hay HEVC o
+    /// las tres calidades no llegan al tiempo real.
+    fn hardware_encoders() -> bool {
+        [EncoderKind::H264Hardware, EncoderKind::HevcHardware].into_iter().all(|kind| {
+            let cfg = VideoEncoderConfig {
+                width: 640, height: 360, fps: 30, bitrate_kbps: 1000, keyframe_sec: 1,
+                kind, profile: H264Profile::High, rate_control: RateControl::Cbr,
+                real_time: true, quality: None,
+            };
+            VideoEncoder::new(&cfg, Box::new(|_| {})).is_ok_and(|encoder| encoder.hardware() != Some(false))
+        })
+    }
+
     /// De punta a punta: motor real (compositor + VideoToolbox) enviando tres
     /// calidades por una conexión multipista a un servidor RTMP local.
     #[test]
     fn multitrack_end_to_end() {
+        if !hardware_encoders() {
+            eprintln!("sin codificadores en la GPU: se omite");
+            return;
+        }
         let config = stream_config();
         let (engine, _preview) = Engine::new(&config);
         let (port, rx, cut) = fake_publications(None, 1);

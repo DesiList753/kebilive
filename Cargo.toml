@@ -70,6 +70,11 @@ opt-level = 2
 [profile.test]
 opt-level = 0
 
+# Sin GPU (como en el CI), la capa de Windows pasa los frames a NV12 en la CPU:
+# sin optimizar no llega al ritmo de las pruebas. Sólo se recompila al cambiarla.
+[profile.test.package.midulive-platform-windows]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = "fat"
