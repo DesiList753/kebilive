@@ -12,7 +12,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 
 /// Repositorio de GitHub del que salen las versiones.
-pub const REPO: &str = "midudev/midulive";
+pub const REPO: &str = "DesiList753/midulive";
 
 /// Versión `X.Y.Z`, con un sufijo opcional (`-beta.1`) que va antes de la final.
 #[derive(Clone, Debug, PartialEq, Eq)]
