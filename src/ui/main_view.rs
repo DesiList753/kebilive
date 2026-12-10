@@ -1437,7 +1437,16 @@ impl MainView {
         pages
     }
 
+    /// Abre `live_pages` en el navegador predeterminado, una pestaña por página.
+    #[cfg(windows)]
+    fn open_live_pages(&self, _window: &mut Window, cx: &mut Context<Self>) {
+        for page in self.live_pages(cx) {
+            cx.open_url(&page);
+        }
+    }
+
     /// Abre `live_pages` en una ventana nueva de Helium.
+    #[cfg(target_os = "macos")]
     fn open_live_pages(&self, window: &mut Window, cx: &mut Context<Self>) {
         let pages = self.live_pages(cx);
         if pages.is_empty() {
