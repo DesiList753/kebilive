@@ -1305,12 +1305,12 @@ impl SettingsView {
                     tr("Audio del sistema", "System audio"),
                     Some(tr(
                         if cfg!(windows) {
-                            "Captura lo que suena por la salida de audio predeterminada del PC."
+                            "Captura lo que suena por la salida de audio predeterminada del PC, también las fuentes de navegador (como las alertas)."
                         } else {
                             "Captura lo que suena en el Mac (requiere el permiso de grabación de pantalla). El audio de Midulive se excluye."
                         },
                         if cfg!(windows) {
-                            "Captures what plays through the PC's default audio output."
+                            "Captures what plays through the PC's default audio output, browser sources (like alerts) included."
                         } else {
                             "Captures what plays on the Mac (needs the screen recording permission). Midulive's own audio is left out."
                         },
