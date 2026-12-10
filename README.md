@@ -64,12 +64,16 @@ Or by hand:
 
 Requires macOS 14 or later on Apple Silicon.
 
+**Windows** (10 or 11, x64): there is no download yet. Build it from source as shown below.
+
 ## Build from source
 
 ```sh
 git clone https://github.com/midudev/midulive && cd midulive
 cargo run --release
 ```
+
+On Windows you also need the MSVC toolchain: see [Development](docs/DEVELOPMENT.md#windows).
 
 Signing in to Twitch or YouTube needs your own app credentials in `.env.local`: see [Development](docs/DEVELOPMENT.md#platform-credentials).
 

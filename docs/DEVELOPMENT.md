@@ -15,7 +15,7 @@ cargo test                   # tests, including UI tests in a headless window (r
 
 ### Windows
 
-Requires Windows 10 (version 2004 or later) or Windows 11 on x64, stable Rust with the MSVC toolchain (Visual Studio Build Tools with the C++ workload and the Windows SDK) and, for browser sources, the WebView2 Runtime (included in Windows 11). The same `cargo run --release` and `cargo test` work; the scripts run from Git Bash:
+Requires Windows 10 or 11 on x64 (developed on Windows 11; CI also tests Windows Server 2022, from the Windows 10 generation), stable Rust with the MSVC toolchain (Visual Studio Build Tools with the C++ workload and the Windows SDK) and, for browser sources, the WebView2 Runtime (included in Windows 11). The same `cargo run --release` and `cargo test` work; the scripts run from Git Bash:
 
 ```sh
 cargo test -p midulive-platform-windows   # tests of the Windows layer (capture, encoders, WebView2…)
@@ -38,6 +38,10 @@ Environment variables with the same names work too, at build time or at run time
 
 - **Twitch**: register an app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps) with client type **Public** (`http://localhost` works as redirect URL). Sign-in uses the OAuth device code flow.
 - **YouTube**: create an OAuth client of type **Desktop app** in [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable **YouTube Data API v3** and add your account as a test user. The secret of a desktop client is not confidential. It can also be set in **Settings → Stream**. The live chat is polled (5 quota units per request, 10,000 a day by default): every 4 s while busy, up to 12 s when quiet.
+
+## Continuous integration
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds and tests on macOS, Windows and Windows Server 2022 on every push and pull request. GitHub's machines have no GPU: on Windows, Direct3D falls back to software rendering (WARP), so the tests convert and encode video on the CPU. On macOS it skips `lee_el_uso_de_gpu`, because the virtual machine doesn't report GPU usage.
 
 ## Releases
 
@@ -71,6 +75,8 @@ The installed app asks GitHub for the latest release when it opens and every 6 h
 The profile remembers the last version that opened it (`last_version`). When a newer one opens it, the app reads the notes of every release in between from GitHub and shows them as a timeline, so skipping versions loses nothing. Profiles saved before that field existed count as coming from 0.4.0. Without network, it tries again the next time.
 
 The download and verification have a network test (`cargo test -- --ignored downloads_and_verifies_the_latest_release`), and `MIDULIVE_UPDATE_FROM` (see Diagnostics) rehearses the whole update against the latest release.
+
+Windows has no release job yet: `./scripts/package-windows.sh` builds the zip locally. The `.exe` is not signed, so SmartScreen warns the first time it is opened.
 
 ## Website
 
