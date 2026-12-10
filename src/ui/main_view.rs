@@ -1807,8 +1807,8 @@ impl Render for Shell {
             }))
             .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, _, cx| {
                 let m = ev.modifiers;
-                let only_cmd = m.platform && !(m.shift || m.alt || m.control);
-                this.dock.update(cx, |dock, cx| dock.set_scene_hints(only_cmd, cx));
+                let only_ctrl = m.control && !(m.shift || m.alt || m.platform);
+                this.dock.update(cx, |dock, cx| dock.set_scene_hints(only_ctrl, cx));
             }))
             .on_action(on(main, |m, _: &OpenSettings, window, cx| settings::open(m, window, cx)))
             .on_action(on(main, |_, _: &ShowAbout, window, cx| super::about::open(window, cx)))
