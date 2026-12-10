@@ -98,6 +98,12 @@ impl WebPage {
             .name("midulive-web".into())
             .spawn(move || {
                 let (device, stop, awake, failed) = shared;
+                // Dormida no se entrega nada: en la generación de Windows 10 (Server 2022)
+                // la captura sigue dando imágenes aunque WebView2 esté oculto.
+                let wanted = {
+                    let awake = awake.clone();
+                    move || awake.load(Ordering::Relaxed) && wanted()
+                };
                 // SAFETY: se empareja con `RoUninitialize` al salir si tuvo éxito.
                 let initialized = unsafe { RoInitialize(RO_INIT_SINGLETHREADED) }.is_ok();
                 match Host::create(&device, &setup, Arc::new(wanted), Arc::new(on_frame), failed) {
