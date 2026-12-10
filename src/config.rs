@@ -550,7 +550,8 @@ impl Default for OutputSettings {
     }
 }
 
-pub const AUDIO_BITRATES: [u32; 5] = [96, 128, 160, 192, 256];
+/// El AAC de Windows (Media Foundation) no pasa de 192 kbps.
+pub const AUDIO_BITRATES: &[u32] = if cfg!(windows) { &[96, 128, 160, 192] } else { &[96, 128, 160, 192, 256] };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1888,7 +1889,8 @@ impl Config {
         self.output.video_bitrate_kbps = self.output.video_bitrate_kbps.clamp(200, 150_000);
         self.output.keyframe_interval_sec = self.output.keyframe_interval_sec.clamp(1, 30);
         if !AUDIO_BITRATES.contains(&self.output.audio_bitrate_kbps) {
-            self.output.audio_bitrate_kbps = 160;
+            // Los 256 kbps de macOS se quedan en el máximo de Windows.
+            self.output.audio_bitrate_kbps = if cfg!(windows) && self.output.audio_bitrate_kbps == 256 { 192 } else { 160 };
         }
         self.audio.mic_volume = finite_clamp(self.audio.mic_volume, 1.0, 0.0, 2.0);
         self.audio.system_volume = finite_clamp(self.audio.system_volume, 1.0, 0.0, 2.0);
@@ -2598,6 +2600,22 @@ mod countdown_tests {
         assert!(cfg.scenes[1].sources[0].w >= 1.0 && cfg.scenes[1].sources[0].w.is_finite());
         assert_eq!(cfg.scenes[1].sources[0].opacity, 1.0);
         assert_eq!(cfg.audio.mic_volume, 1.0);
+    }
+
+    #[core::prelude::v1::test]
+    fn normalize_keeps_the_audio_bitrate_the_encoder_can_make() {
+        let normalized = |kbps| {
+            let mut cfg = Config::default();
+            cfg.output.audio_bitrate_kbps = kbps;
+            cfg.normalize();
+            cfg.output.audio_bitrate_kbps
+        };
+        for &kbps in AUDIO_BITRATES {
+            assert_eq!(normalized(kbps), kbps);
+        }
+        assert_eq!(normalized(100), 160, "uno que no está en la lista");
+        // El AAC de Windows no llega a 256: se queda en su máximo, sin decir que va a 256.
+        assert_eq!(normalized(256), if cfg!(windows) { 192 } else { 256 });
     }
 
     #[core::prelude::v1::test]
