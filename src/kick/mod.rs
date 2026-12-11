@@ -1,10 +1,11 @@
 //! Integración con Kick: inicio de sesión (OAuth 2.1 con PKCE), la clave de
 //! emisión y la información del directo (título, categoría y etiquetas).
 //!
-//! Kick no tiene chat por la API pública sin un servidor que reciba sus
-//! webhooks, así que aquí no hay chat.
+//! El chat se lee por el WebSocket (Pusher) de la web de Kick: la API pública
+//! sólo lo da por webhooks, que necesitan un servidor.
 
 pub mod api;
+pub mod chat;
 
 use crate::config::KickClient;
 use api::Exchange;

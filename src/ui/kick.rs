@@ -2,11 +2,13 @@
 //! Kick» de Ajustes → Emisión. La información del directo se edita en el panel
 //! lateral (`stream_info`).
 
+use super::chat::{self as combined, Badge, Chat, Line};
 use super::main_view::MainView;
 use super::twitch::{blocking, lucide, status_box};
 use super::{AppIcon, palette};
 use crate::config::{Destination, KickAccount, Platform};
 use crate::i18n::tr;
+use crate::kick::chat::{self as kick_chat, Event, Status};
 use crate::kick::{self, api};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
@@ -43,10 +45,16 @@ pub struct Kick {
     login_attempt: u64,
     cancel: Option<Arc<AtomicBool>>,
     pub expired: bool,
+    chat: Entity<Chat>,
+    /// Lector del chat (sólo lectura) y el canal que escucha.
+    reader: Option<(kick_chat::ChatHandle, String)>,
+    pub chat_status: Status,
+    /// Cambia al abrir o cerrar el lector: descarta eventos de lectores anteriores.
+    chat_session: u64,
 }
 
 impl Kick {
-    pub fn new(main: WeakEntity<MainView>) -> Self {
+    pub fn new(main: WeakEntity<MainView>, chat: Entity<Chat>) -> Self {
         Self {
             main,
             window: None,
@@ -61,6 +69,10 @@ impl Kick {
             login_attempt: 0,
             cancel: None,
             expired: false,
+            chat,
+            reader: None,
+            chat_status: Status::Connecting,
+            chat_session: 0,
         }
     }
 
@@ -87,6 +99,7 @@ impl Kick {
         self.window = Some(window);
         let Some(account) = account else { return };
         self.slug = Some(account.slug.clone());
+        self.start_chat(cx);
         let Some(credentials) = self.credentials(cx) else {
             self.expired = true;
             self.error = Some(tr("Falta la app de Kick (Client ID y secreto).", "The Kick app (Client ID and secret) is missing.").into());
@@ -209,6 +222,7 @@ impl Kick {
         self.slug = Some(channel.slug.clone());
         self.channel = Some(channel);
         self.revision += 1;
+        self.start_chat(cx);
     }
 
     pub fn save(&mut self, info: api::StreamInfo, category: Option<api::Category>, cx: &mut Context<Self>) {
@@ -377,6 +391,7 @@ impl Kick {
                 api::revoke(if refresh.is_empty() { &access } else { &refresh });
             });
         }
+        self.stop_chat(cx);
         self.slug = None;
         self.channel = None;
         self.revision += 1;
@@ -385,6 +400,88 @@ impl Kick {
         self.expired = false;
         self.update_main(cx, |m| m.config.kick.take().is_some());
         cx.notify();
+    }
+
+    // ----- chat -----
+
+    /// Escucha el chat del canal conectado (si ya lo escucha, no hace nada).
+    fn start_chat(&mut self, cx: &mut Context<Self>) {
+        let Some(slug) = self.slug.clone() else { return };
+        if self.reader.as_ref().is_some_and(|(_, current)| *current == slug) {
+            return;
+        }
+        self.stop_chat(cx);
+        // Los tests de interfaz no salen a la red.
+        if cfg!(test) {
+            return;
+        }
+        let (tx, rx) = combined::events();
+        self.reader = Some((kick_chat::connect(slug, tx), self.slug.clone().unwrap_or_default()));
+        self.chat_status = Status::Connecting;
+        let session = self.chat_session;
+        cx.spawn(async move |this, cx| {
+            let mut batch = Vec::with_capacity(combined::EVENT_BATCH);
+            while let Ok(first) = rx.recv().await {
+                batch.push(first);
+                batch.extend((1..combined::EVENT_BATCH).map_while(|_| rx.try_recv().ok()));
+                let full = batch.len() == combined::EVENT_BATCH;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        if this.chat_session != session {
+                            return false;
+                        }
+                        this.on_chat_events(batch.drain(..), cx);
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+                if full {
+                    cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn stop_chat(&mut self, cx: &mut Context<Self>) {
+        self.chat_session += 1;
+        if self.reader.take().is_some() {
+            self.chat.update(cx, |c, cx| c.remove_platform(Platform::Kick, cx));
+        }
+        self.chat_status = Status::Connecting;
+    }
+
+    pub(super) fn on_chat_events(&mut self, events: impl IntoIterator<Item = Event>, cx: &mut Context<Self>) {
+        let mut lines = Vec::new();
+        let flush = |chat: &Entity<Chat>, lines: &mut Vec<Line>, cx: &mut Context<Self>| {
+            if !lines.is_empty() {
+                let batch = std::mem::take(lines);
+                chat.update(cx, |c, cx| c.push_batch(batch, cx));
+            }
+        };
+        let delete = |chat: &Entity<Chat>, lines: &mut Vec<Line>, cx: &mut Context<Self>, matches: Box<dyn Fn(&combined::Message) -> bool>| {
+            flush(chat, lines, cx);
+            chat.update(cx, |c, cx| c.mark_deleted(|m| m.platform == Platform::Kick && matches(m), cx));
+        };
+        for event in events {
+            match event {
+                Event::Status(status) => {
+                    if status == Status::Connected && self.chat_status != Status::Connected {
+                        log::info!("Chat de Kick conectado");
+                    }
+                    self.chat_status = status;
+                }
+                Event::Message(message) => lines.push(Line::Message(to_message(message))),
+                Event::Notice(text) => lines.push(Line::Notice(format!("Kick · {text}"))),
+                Event::Deleted(id) => delete(&self.chat, &mut lines, cx, Box::new(move |m| m.id == id)),
+                Event::Banned(author) => delete(&self.chat, &mut lines, cx, Box::new(move |m| m.author == author)),
+                Event::Cleared => delete(&self.chat, &mut lines, cx, Box::new(|_| true)),
+            }
+        }
+        flush(&self.chat, &mut lines, cx);
     }
 
     // ----- utilidades -----
@@ -425,6 +522,35 @@ impl Kick {
 /// Pone servidor y clave en el destino Kick (lo crea si no existe) si aún no
 /// tiene clave. Tras iniciar sesión, además lo activa. Una clave ya puesta no
 /// se toca.
+/// Mensaje de Kick en el formato del chat combinado.
+fn to_message(m: kick_chat::Message) -> combined::Message {
+    let badges = m
+        .badges
+        .iter()
+        .filter_map(|badge| match badge.as_str() {
+            "broadcaster" => Some(Badge::Owner),
+            "moderator" => Some(Badge::Moderator),
+            "subscriber" | "founder" => Some(Badge::Member),
+            "verified" => Some(Badge::Verified),
+            _ => None,
+        })
+        .collect();
+    combined::Message {
+        platform: Platform::Kick,
+        id: m.id,
+        author: m.author,
+        name: m.name,
+        color: m.color,
+        emotes: m.emotes.into_iter().map(|(range, id)| combined::Emote { range, url: kick_chat::emote_url(&id) }).collect(),
+        text: m.text,
+        action: false,
+        badges,
+        label: None,
+        super_chat: None,
+        avatar: None,
+    }
+}
+
 fn apply_ingest(m: &mut MainView, (server, key): (String, String), enable: bool) -> bool {
     let primary = m.config.primary_destination(Platform::Kick).map(|d| d.id);
     let ix = match m.config.destinations.iter().position(|d| Some(d.id) == primary) {
@@ -598,5 +724,26 @@ pub fn settings_block(kick: &Entity<Kick>, main: &Entity<MainView>, cx: &App) ->
             .child(div().flex_1())
             .child(Button::new("kick-finishing").ghost().small().loading(true).disabled(true))
             .into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Badge, Platform, combined, kick_chat, to_message};
+
+    #[test]
+    fn kick_messages_keep_emotes_and_badges() {
+        let m = to_message(kick_chat::Message {
+            id: "1".into(),
+            author: "genn".into(),
+            name: "Genn".into(),
+            color: Some(0xE9113C),
+            text: "KEKW hola".into(),
+            badges: vec!["broadcaster".into(), "vip".into(), "subscriber".into()],
+            emotes: vec![(0..4, "37226".into())],
+        });
+        assert_eq!(m.platform, Platform::Kick);
+        assert_eq!(m.emotes, vec![combined::Emote { range: 0..4, url: "https://files.kick.com/emotes/37226/fullsize".into() }]);
+        assert_eq!(m.badges, vec![Badge::Owner, Badge::Member]);
     }
 }

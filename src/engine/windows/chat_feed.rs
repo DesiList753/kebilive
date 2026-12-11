@@ -366,6 +366,7 @@ impl Logos {
         let file: &[u8] = match platform {
             Platform::Twitch => include_bytes!("../../../resources/platforms/twitch.png"),
             Platform::YouTube => include_bytes!("../../../resources/platforms/youtube.png"),
+            Platform::Kick => include_bytes!("../../../resources/platforms/kick.png"),
             _ => return None,
         };
         let logo = decode(file).map(Arc::new);

@@ -24,7 +24,7 @@
 
 - **Multistream** to YouTube, Twitch, Kick, Instagram, TikTok, X, Facebook or any RTMP server. Encoded once, sent everywhere; a dropped destination reconnects on its own.
 - **Horizontal and vertical at the same time**: a second 9:16 canvas with its own layout for TikTok, Instagram and YouTube Shorts.
-- **Twitch, YouTube and Kick built in**: sign in and the stream key sets itself. Twitch and YouTube chats in one panel, title, category, tags and the rest of each platform's stream info without leaving the app, Twitch Enhanced Broadcasting.
+- **Twitch, YouTube and Kick built in**: sign in and the stream key sets itself. Twitch, YouTube and Kick chats in one panel, title, category, tags and the rest of each platform's stream info without leaving the app, Twitch Enhanced Broadcasting.
 - **Sources**: screen, window, camera, mic, PC audio, images, video, text, countdowns, web pages and on-screen chat.
 - **Camera background removal** without a green screen, with Windows ML on the graphics card (needs an up-to-date Windows 11).
 - **Recording** to MP4 straight from the stream, no second encode. The file stays playable even if your PC loses power.

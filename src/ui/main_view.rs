@@ -273,7 +273,7 @@ impl MainView {
         let chat = cx.new(|cx| Chat::new(weak.clone(), engine.clone(), &config.ui, cx));
         let twitch = cx.new(|_| Twitch::new(weak.clone(), chat.clone()));
         let youtube = cx.new(|_| YouTube::new(weak.clone(), chat.clone()));
-        let kick = cx.new(|_| Kick::new(weak.clone()));
+        let kick = cx.new(|_| Kick::new(weak.clone(), chat.clone()));
         let updater = cx.new(|_| Updater::new(config.check_updates, weak));
         let ticker = cx.new(|_| Ticker);
         let preview_signal = cx.new(|_| Ticker);

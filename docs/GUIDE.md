@@ -55,7 +55,7 @@ In the side panel, **Stream info → YouTube** edits the current broadcast (live
 
 ## Kick
 
-**Connect to Kick** (Settings → Stream → Kick) opens the browser to authorize the app and fills in the server and key. It needs a Kick app first: the settings show where to create one and the redirect URL to paste. In the side panel, **Stream info → Kick** changes the title, category (type to search) and up to 10 tags. Language and mature content can only be changed in Kick's dashboard; the panel links to it.
+**Connect to Kick** (Settings → Stream → Kick) opens the browser to authorize the app, fills in the server and key, and adds the channel's chat to the side panel (read only: reply from Kick). Builds from source without a built-in Kick app ask for your own first: the settings show where to create one and the redirect URL to paste. In the side panel, **Stream info → Kick** changes the title, category (type to search) and up to 10 tags. Language and mature content can only be changed in Kick's dashboard; the panel links to it.
 
 ## Stream info
 
@@ -64,7 +64,7 @@ When more than one platform is connected, the **Stream info** tab shows a button
 ## Chat
 
 - Click a message to show it on stream, with its author's picture and emojis. Click it again (or its ✕ in the preview) to hide it.
-- The **Chat** source shows the latest Twitch and/or YouTube messages on the canvas, in one of several styles (bubbles, panel, transparent, light) with adjustable text, colors and spacing. Without a live chat, the preview shows sample messages that never go out on stream.
+- The **Chat** source shows the latest Twitch, YouTube and Kick messages on the canvas, in one of several styles (bubbles, panel, transparent, light) with adjustable text, colors and spacing. Without a live chat, the preview shows sample messages that never go out on stream.
 - Messages removed by moderators disappear from the canvas too.
 
 ## Effects and sources

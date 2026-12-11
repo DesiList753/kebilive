@@ -13,6 +13,7 @@ use crate::i18n::tr;
 use crate::twitch::api;
 use crate::twitch::chat::ChatStatus;
 use crate::twitch::commands;
+use crate::kick::chat::Status as KickStatus;
 use crate::youtube::chat::Status as YtStatus;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp, Position};
@@ -383,6 +384,20 @@ impl LivePanel {
                 _ if y.expired => statuses.push((Platform::YouTube, session_expired().into(), palette::warn())),
                 YtStatus::Live { .. } | YtStatus::Waiting => {}
                 YtStatus::Error(error) => statuses.push((Platform::YouTube, error.clone(), palette::warn())),
+            }
+        }
+        let k = self.kick.read(cx);
+        if k.connected() {
+            match &k.chat_status {
+                KickStatus::Connected => {}
+                KickStatus::Connecting => {
+                    statuses.push((Platform::Kick, tr("Conectando al chat…", "Connecting to chat…").into(), muted))
+                }
+                KickStatus::Disconnected(error) => statuses.push((
+                    Platform::Kick,
+                    trf!("Chat desconectado, reintentando… ({error})", "Chat disconnected, retrying… ({error})"),
+                    palette::warn(),
+                )),
             }
         }
         statuses
@@ -1498,5 +1513,67 @@ mod tests {
         assert_eq!(form.tags, vec!["rust".to_string(), "español".to_string()]);
         // La categoría no cambió: no se reenvía.
         assert!(form.category_id.is_none() && picked.is_none());
+    }
+
+    /// Los mensajes de Kick entran al chat combinado y llegan a las fuentes
+    /// «Chat»; borrar uno o banear a su autor los marca como eliminados.
+    #[gpui_kit::test]
+    fn kick_messages_reach_the_chat(cx: &mut TestAppContext) {
+        use crate::kick::chat::{Event, Message, Status};
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut config = config_with_accounts();
+        config.twitch = None;
+        config.youtube = None;
+        config.kick = Some(KickAccount { user_id: 1, slug: "desi".into(), access_token: "a".into(), refresh_token: "r".into() });
+        let (handle, shell) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| Shell::new(config, window, cx))
+                })
+            })
+            .expect("open window");
+        cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+        let main = shell.read_with(cx, |s, _| s.main().clone());
+        let (kick, chat) = main.read_with(cx, |m, _| (m.kick.clone(), m.chat.clone()));
+        let message = |id: &str, name: &str, text: &str| {
+            Event::Message(Message {
+                id: id.into(),
+                author: name.to_lowercase(),
+                name: name.into(),
+                color: Some(0xE9113C),
+                text: text.into(),
+                badges: vec!["moderator".into()],
+                // Sin emotes: su imagen se descargaría de la red.
+                emotes: Vec::new(),
+            })
+        };
+        kick.update(cx, |k, cx| {
+            k.on_chat_events(
+                [
+                    Event::Status(Status::Connected),
+                    message("1", "Genn", "KEKW hola"),
+                    message("2", "Ana", "buenas"),
+                    Event::Notice("ana se suscribió".into()),
+                    message("3", "Genn", "otra"),
+                    Event::Deleted("2".into()),
+                    Event::Banned("genn".into()),
+                ],
+                cx,
+            )
+        });
+        assert_eq!(kick.read_with(cx, |k, _| k.chat_status.clone()), Status::Connected);
+        chat.read_with(cx, |c, _| {
+            assert_eq!(c.lines().len(), 4);
+            let Line::Message(first) = &c.lines()[0].line else { panic!("mensaje") };
+            assert_eq!(first.platform, Platform::Kick);
+            assert_eq!(first.badges, vec![chat::Badge::Moderator]);
+            assert!(c.lines().iter().filter(|l| matches!(l.line, Line::Message(_))).all(|l| l.deleted));
+        });
+        kick.update(cx, |k, cx| k.on_chat_events([message("4", "Luz", "que tal")], cx));
+        let feed = main.read_with(cx, |m, _| m.engine.chat_messages());
+        assert_eq!(feed.iter().map(|m| (m.platform, m.content.text.as_str())).collect::<Vec<_>>(), vec![(Platform::Kick, "que tal")]);
     }
 }
