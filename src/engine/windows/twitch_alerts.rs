@@ -90,7 +90,7 @@ impl Compositor {
     }
 
     pub(super) fn compose_twitch_alerts(&mut self, source: &Source, style: &TwitchAlertStyle) {
-        let shown = self.alert.shown(self.clock).filter(|(alert, _)| alert.test || style.shows(alert.event));
+        let shown = self.alert.shown(self.clock).filter(|(alert, _)| alert.test || style.shows_alert(alert.event, alert.kick));
         let Some((alert, pose)) = shown else {
             // Ya se ha ido (o no había): sobra su tarjeta.
             self.cards.remove(&source.id);
@@ -121,9 +121,17 @@ impl Compositor {
         let size = style.size.clamp(8.0, 400.0) * fit;
         let shape = Shape { w, h, radius: size * CHAT_RADIUS, border: 0.0, border_rgb: 0 };
         let blur = (size * 0.6).clamp(6.0, 48.0);
-        self.twitch_layers.push(Layer::shadow((x, y, w, h), shape, blur, 0.45, opacity * style.bg_opacity.clamp(0.0, 1.0)));
-        self.twitch_layers.push(Layer { content: Content::Texture(texture), x, y, w, h, opacity, region: FULL_REGION, fx: LayerFx::default() });
-        self.twitch_preview_only |= alert.test;
+        let layers = [
+            Layer::shadow((x, y, w, h), shape, blur, 0.45, opacity * style.bg_opacity.clamp(0.0, 1.0)),
+            Layer { content: Content::Texture(texture), x, y, w, h, opacity, region: FULL_REGION, fx: LayerFx::default() },
+        ];
+        // Las de Kick salen en todos los destinos: Kick no tiene codificador propio.
+        if alert.kick && !alert.test {
+            self.common_alert_layers.extend(layers);
+        } else {
+            self.twitch_layers.extend(layers);
+            self.twitch_preview_only |= alert.test;
+        }
     }
 }
 
@@ -206,5 +214,27 @@ mod tests {
         comp.set_clock(start + Duration::from_secs(2));
         comp.compose_at(&scene, 0, |_| None);
         assert!(comp.take_twitch_layers().expect("la prueba sí se ve").preview_only);
+    }
+
+    #[test]
+    fn kick_alerts_go_in_the_common_frame_on_top() {
+        let mut comp = Compositor::new(GpuResources::prepare().unwrap());
+        comp.set_canvas(1920, 1080);
+        let mut scene = scene();
+        // La fuente de alertas debajo del color: igual sale encima.
+        scene.sources.swap(0, 1);
+        let start = Instant::now();
+        comp.set_clock(start);
+        comp.set_twitch_alert(Some(Arc::new(TwitchAlert { kick: true, ..(*alert(1)).clone() })));
+        comp.set_clock(start + Duration::from_secs(1));
+        let layers = comp.compose_at(&scene, 0, |_| None);
+        assert_eq!(layers.len(), 3, "color, sombra y tarjeta");
+        assert!(matches!(layers[2].content, Content::Texture(_)), "la tarjeta, la última");
+        assert!(comp.take_twitch_layers().is_none(), "no es sólo para Twitch");
+
+        // Con las de Kick apagadas en la fuente, no sale.
+        let SourceKind::TwitchAlerts(style) = &mut scene.sources[0].kind else { unreachable!() };
+        style.kick = false;
+        assert_eq!(comp.compose_at(&scene, 0, |_| None).len(), 1);
     }
 }

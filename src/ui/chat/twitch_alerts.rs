@@ -1,5 +1,5 @@
-//! Cola de las alertas de Twitch (suscripciones y regalos) que muestran las
-//! fuentes «Alertas de Twitch». Se ven de una en una, el tiempo que diga la
+//! Cola de las alertas de Twitch y Kick (suscripciones, regalos y hosts) que
+//! muestran las fuentes «Alertas». Se ven de una en una, el tiempo que diga la
 //! fuente; las que llegan mientras tanto esperan su turno.
 
 use super::*;
@@ -33,7 +33,8 @@ impl Chat {
     pub fn queue_twitch_alerts(&mut self, alerts: Vec<(TwitchAlertEvent, Message)>, cx: &mut Context<Self>) {
         let styles = self.alert_styles(cx);
         for (event, message) in alerts {
-            if !styles.iter().any(|style| style.shows(event)) {
+            let kick = message.platform == Platform::Kick;
+            if !styles.iter().any(|style| style.shows_alert(event, kick)) {
                 continue;
             }
             if self.twitch_alerts.pending.len() >= MAX_QUEUED {
@@ -139,6 +140,7 @@ impl Chat {
                 avatar: None,
                 emotes: Vec::new(),
                 test,
+                kick: message.platform == Platform::Kick,
             },
             author: message.author.clone(),
             emotes: message.emotes.clone(),

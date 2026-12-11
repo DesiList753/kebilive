@@ -299,10 +299,21 @@ pub(super) fn chat_card(chat: &ChatHighlight, style: &ChatOverlayStyle, max_widt
     Some(card)
 }
 
+/// Verde de Kick.
+const KICK_GREEN: u32 = 0x53FC18;
+
 /// Tarjeta de la alerta: la foto del autor (o un círculo de su color con su
 /// inicial), su nombre y qué ha hecho, y debajo su mensaje partido en líneas de
 /// como mucho `max_width` píxeles.
 pub(super) fn alert_card(alert: &TwitchAlert, style: &TwitchAlertStyle, max_width: f32) -> Option<Card> {
+    // Las de Kick, con los colores de Kick mientras no se hayan cambiado los de la fuente.
+    let kick_look;
+    let style = if alert.kick && style.bg_rgb == TwitchAlertStyle::default().bg_rgb {
+        kick_look = TwitchAlertStyle { bg_rgb: KICK_GREEN, rgb: 0x0B0E0F, ..style.clone() };
+        &kick_look
+    } else {
+        style
+    };
     let size = style.size.clamp(8.0, 400.0);
     let (pad_x, pad_y) = ((size * 0.7).round(), (size * 0.6).round());
     let avatar = (size * 1.9).round();
@@ -313,6 +324,7 @@ pub(super) fn alert_card(alert: &TwitchAlert, style: &TwitchAlertStyle, max_widt
     let icon = match alert.event {
         TwitchAlertEvent::Subscription | TwitchAlertEvent::Resubscription => "⭐",
         TwitchAlertEvent::Gift => "🎁",
+        TwitchAlertEvent::Host => "📣",
     };
     let title = text::line(&format!("{icon} {}", alert.title.trim()), &font(style.font, size * 0.62, 600, style.rgb));
     let (name_w, name_h) = dims(&name);

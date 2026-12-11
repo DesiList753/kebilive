@@ -973,8 +973,8 @@ impl SourceEditor {
                     .gap_1()
                     .child(div().text_xs().text_color(muted).child(
                         tr(
-                            "Sólo en la emisión de Twitch. En el preview se ve con un marco morado; el resto de destinos y la grabación no la reciben. Va siempre por encima de las demás fuentes.",
-                            "Only on the Twitch stream. The preview shows it with a purple frame; other destinations and the recording don't get it. It always stays above the other sources.",
+                            "Las de Twitch, sólo en la emisión de Twitch: en el preview se ven con un marco morado y el resto de destinos y la grabación no las reciben. Las de Kick salen en todos los destinos. Van siempre por encima de las demás fuentes.",
+                            "Twitch ones only on the Twitch stream: the preview shows them with a purple frame, and other destinations and the recording don't get them. Kick ones go to every destination. They always stay above the other sources.",
                         ),
                     ))
                     .when_some(warning, |el, warning| el.child(div().text_xs().text_color(palette::warn()).child(warning))),
@@ -986,7 +986,13 @@ impl SourceEditor {
                     .gap_4()
                     .child(event("alert-subs", tr("Suscripciones", "Subscriptions"), style.subscriptions, |s, on| s.subscriptions = on))
                     .child(event("alert-resubs", tr("Renovaciones", "Resubscriptions"), style.resubscriptions, |s, on| s.resubscriptions = on))
-                    .child(event("alert-gifts", tr("Regalos", "Gifts"), style.gifts, |s, on| s.gifts = on)),
+                    .child(event("alert-gifts", tr("Regalos", "Gifts"), style.gifts, |s, on| s.gifts = on))
+                    .child(event("alert-hosts", tr("Hosts", "Hosts"), style.hosts, |s, on| s.hosts = on)),
+                app,
+            ),
+            row(
+                tr("Plataformas", "Platforms"),
+                h_flex().gap_4().child(event("alert-kick", tr("También las de Kick", "Kick ones too"), style.kick, |s, on| s.kick = on)),
                 app,
             ),
             row(

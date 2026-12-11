@@ -1185,6 +1185,8 @@ pub enum TwitchAlertEvent {
     Resubscription,
     /// Regala una o varias suscripciones.
     Gift,
+    /// Otro canal te hostea (Kick).
+    Host,
 }
 
 /// Fuente «Alertas de Twitch»: las suscripciones y los regalos, sólo en la
@@ -1205,6 +1207,9 @@ pub struct TwitchAlertStyle {
     pub subscriptions: bool,
     pub resubscriptions: bool,
     pub gifts: bool,
+    pub hosts: bool,
+    /// También las de Kick (subs, regalos y hosts), que salen en todos los destinos.
+    pub kick: bool,
 }
 
 impl Default for TwitchAlertStyle {
@@ -1220,6 +1225,8 @@ impl Default for TwitchAlertStyle {
             subscriptions: true,
             resubscriptions: true,
             gifts: true,
+            hosts: true,
+            kick: true,
         }
     }
 }
@@ -1227,11 +1234,17 @@ impl Default for TwitchAlertStyle {
 impl TwitchAlertStyle {
     pub const DURATION_SECS: std::ops::RangeInclusive<u32> = 2..=60;
 
+    /// Muestra esta alerta: su tipo y, si es de Kick, las de Kick.
+    pub fn shows_alert(&self, event: TwitchAlertEvent, kick: bool) -> bool {
+        (!kick || self.kick) && self.shows(event)
+    }
+
     pub fn shows(&self, event: TwitchAlertEvent) -> bool {
         match event {
             TwitchAlertEvent::Subscription => self.subscriptions,
             TwitchAlertEvent::Resubscription => self.resubscriptions,
             TwitchAlertEvent::Gift => self.gifts,
+            TwitchAlertEvent::Host => self.hosts,
         }
     }
 }
@@ -1255,6 +1268,8 @@ pub struct TwitchAlert {
     pub emotes: Vec<(std::ops::Range<usize>, std::sync::Arc<[u8]>)>,
     /// Prueba desde el editor de la fuente: se ve en el preview, pero no se emite.
     pub test: bool,
+    /// Viene de Kick: va en el frame común (todos los destinos), no sólo a Twitch.
+    pub kick: bool,
 }
 
 impl SourceKind {
@@ -1307,7 +1322,7 @@ impl SourceKind {
             SourceKind::Chat(_) => tr("Chat individual", "Chat message"),
             SourceKind::ChatFeed(_) => "Chat",
             SourceKind::Browser(_) => tr("Navegador", "Browser"),
-            SourceKind::TwitchAlerts(_) => tr("Alertas de Twitch", "Twitch alerts"),
+            SourceKind::TwitchAlerts(_) => tr("Alertas", "Alerts"),
         }
     }
 }

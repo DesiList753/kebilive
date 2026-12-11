@@ -1557,7 +1557,11 @@ mod tests {
                     Event::Status(Status::Connected),
                     message("1", "Genn", "KEKW hola"),
                     message("2", "Ana", "buenas"),
-                    Event::Notice("ana se suscribió".into()),
+                    Event::Alert(crate::kick::chat::Alert {
+                        event: crate::config::TwitchAlertEvent::Subscription,
+                        user: "Ana".into(),
+                        title: "Suscripción en Kick".into(),
+                    }),
                     message("3", "Genn", "otra"),
                     Event::Deleted("2".into()),
                     Event::Banned("genn".into()),
@@ -1571,7 +1575,10 @@ mod tests {
             let Line::Message(first) = &c.lines()[0].line else { panic!("mensaje") };
             assert_eq!(first.platform, Platform::Kick);
             assert_eq!(first.badges, vec![chat::Badge::Moderator]);
-            assert!(c.lines().iter().filter(|l| matches!(l.line, Line::Message(_))).all(|l| l.deleted));
+            let Line::Message(sub) = &c.lines()[2].line else { panic!("aviso") };
+            assert_eq!(sub.label.as_ref().map(|l| l.text.as_str()), Some("Suscripción en Kick"));
+            let said = |l: &&chat::ChatLine| matches!(&l.line, Line::Message(m) if m.label.is_none());
+            assert!(c.lines().iter().filter(said).all(|l| l.deleted));
         });
         kick.update(cx, |k, cx| k.on_chat_events([message("4", "Luz", "que tal")], cx));
         let feed = main.read_with(cx, |m, _| m.engine.chat_messages());

@@ -6,7 +6,7 @@ use super::chat::{self as combined, Badge, Chat, Line};
 use super::main_view::MainView;
 use super::twitch::{blocking, lucide, status_box};
 use super::{AppIcon, palette};
-use crate::config::{Destination, KickAccount, Platform};
+use crate::config::{Destination, KickAccount, Platform, TwitchAlertEvent};
 use crate::i18n::tr;
 use crate::kick::chat::{self as kick_chat, Event, Status};
 use crate::kick::{self, api};
@@ -456,6 +456,7 @@ impl Kick {
 
     pub(super) fn on_chat_events(&mut self, events: impl IntoIterator<Item = Event>, cx: &mut Context<Self>) {
         let mut lines = Vec::new();
+        let mut alerts = Vec::new();
         let flush = |chat: &Entity<Chat>, lines: &mut Vec<Line>, cx: &mut Context<Self>| {
             if !lines.is_empty() {
                 let batch = std::mem::take(lines);
@@ -475,13 +476,20 @@ impl Kick {
                     self.chat_status = status;
                 }
                 Event::Message(message) => lines.push(Line::Message(to_message(message))),
-                Event::Notice(text) => lines.push(Line::Notice(format!("Kick · {text}"))),
+                Event::Alert(alert) => {
+                    let (event, message) = alert_message(alert);
+                    lines.push(Line::Message(message.clone()));
+                    alerts.push((event, message));
+                }
                 Event::Deleted(id) => delete(&self.chat, &mut lines, cx, Box::new(move |m| m.id == id)),
                 Event::Banned(author) => delete(&self.chat, &mut lines, cx, Box::new(move |m| m.author == author)),
                 Event::Cleared => delete(&self.chat, &mut lines, cx, Box::new(|_| true)),
             }
         }
         flush(&self.chat, &mut lines, cx);
+        if !alerts.is_empty() {
+            self.chat.update(cx, |c, cx| c.queue_twitch_alerts(alerts, cx));
+        }
     }
 
     // ----- utilidades -----
@@ -523,6 +531,33 @@ impl Kick {
 /// tiene clave. Tras iniciar sesión, además lo activa. Una clave ya puesta no
 /// se toca.
 /// Mensaje de Kick en el formato del chat combinado.
+/// Suscripción, regalo u host de Kick como mensaje del chat (con su etiqueta).
+fn alert_message(alert: kick_chat::Alert) -> (TwitchAlertEvent, combined::Message) {
+    let icon = match alert.event {
+        TwitchAlertEvent::Gift => AppIcon::Gift,
+        TwitchAlertEvent::Host => AppIcon::Users,
+        _ => AppIcon::Star,
+    };
+    let message = combined::Message {
+        platform: Platform::Kick,
+        id: String::new(),
+        author: alert.user.to_lowercase(),
+        name: alert.user,
+        color: Some(KICK_GREEN),
+        text: String::new(),
+        action: false,
+        badges: Vec::new(),
+        label: Some(combined::Label { icon, text: alert.title, color: KICK_GREEN }),
+        super_chat: None,
+        emotes: Vec::new(),
+        avatar: None,
+    };
+    (alert.event, message)
+}
+
+/// Verde de Kick, para sus avisos.
+const KICK_GREEN: u32 = 0x53FC18;
+
 fn to_message(m: kick_chat::Message) -> combined::Message {
     let badges = m
         .badges

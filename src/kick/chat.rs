@@ -3,6 +3,7 @@
 //! chatroom del canal y se escucha `chatrooms.{id}.v2`. Un hilo por conexión;
 //! se reconecta solo con espera creciente.
 
+use crate::config::TwitchAlertEvent;
 use crate::i18n::tr;
 use crate::twitch::http::{self, Body, encode};
 use anyhow::{Context, Result, anyhow, bail};
@@ -59,8 +60,16 @@ pub enum Event {
     Banned(String),
     /// Chat vaciado por un moderador.
     Cleared,
-    /// Suscripciones, regalos, hosts…
-    Notice(String),
+    /// Suscripciones, regalos y hosts: van al chat y a las fuentes «Alertas».
+    Alert(Alert),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alert {
+    pub event: TwitchAlertEvent,
+    pub user: String,
+    /// «Suscripción en Kick · 3 meses», «Regala 5 suscripciones»…
+    pub title: String,
 }
 
 /// Imagen de un emote de Kick.
@@ -357,25 +366,35 @@ fn to_event(name: &str, data: &Value) -> Option<Event> {
         "SubscriptionEvent" => {
             let user = text(&data["username"]);
             match data["months"].as_u64() {
-                Some(months) if months > 1 => Event::Notice(trf!(
-                    "{user} se suscribió ({months} meses)",
-                    "{user} subscribed ({months} months)"
-                )),
-                _ => Event::Notice(trf!("{user} se suscribió", "{user} subscribed")),
+                Some(months) if months > 1 => alert(
+                    TwitchAlertEvent::Resubscription,
+                    user,
+                    trf!("Suscripción en Kick · {months} meses", "Kick subscription · {months} months"),
+                ),
+                _ => alert(TwitchAlertEvent::Subscription, user, tr("Suscripción en Kick", "Kick subscription").into()),
             }
         }
         "GiftedSubscriptionsEvent" => {
             let gifter = text(&data["gifter_username"]);
             let count = data["gifted_usernames"].as_array().map_or(1, Vec::len);
-            Event::Notice(trf!("{gifter} regaló {count} suscripciones", "{gifter} gifted {count} subs"))
+            let title = if count == 1 {
+                tr("Regala una suscripción", "Gifted a sub").into()
+            } else {
+                trf!("Regala {count} suscripciones", "Gifted {count} subs")
+            };
+            alert(TwitchAlertEvent::Gift, gifter, title)
         }
         "StreamHostEvent" => {
             let host = text(&data["host_username"]);
             let viewers = data["number_viewers"].as_u64().unwrap_or(0);
-            Event::Notice(trf!("{host} te hostea con {viewers} espectadores", "{host} is hosting you with {viewers} viewers"))
+            alert(TwitchAlertEvent::Host, host, trf!("Te hostea con {viewers} espectadores", "Hosting you with {viewers} viewers"))
         }
         _ => return None,
     })
+}
+
+fn alert(event: TwitchAlertEvent, user: String, title: String) -> Event {
+    Event::Alert(Alert { event, user, title })
 }
 
 trait FilterEmpty: Sized {
@@ -478,6 +497,25 @@ mod tests {
         assert_eq!(to_event("App\\Events\\MessageDeletedEvent", &json!({ "message": { "id": "6a00" } })), Some(Event::Deleted("6a00".into())));
         assert_eq!(to_event("App\\Events\\UserBannedEvent", &json!({ "user": { "username": "Genn" } })), Some(Event::Banned("genn".into())));
         assert_eq!(to_event("App\\Events\\Otro", &json!({})), None);
+    }
+
+    #[test]
+    fn subs_gifts_and_hosts_become_alerts() {
+        let alert = |name: &str, data: Value| match to_event(&format!("App\\Events\\{name}"), &data) {
+            Some(Event::Alert(a)) => (a.event, a.user, a.title),
+            other => panic!("{other:?}"),
+        };
+        let (event, user, _) = alert("SubscriptionEvent", json!({ "username": "Ana", "months": 1 }));
+        assert_eq!((event, user.as_str()), (TwitchAlertEvent::Subscription, "Ana"));
+        let (event, _, title) = alert("SubscriptionEvent", json!({ "username": "Ana", "months": 3 }));
+        assert_eq!(event, TwitchAlertEvent::Resubscription);
+        assert!(title.contains('3'), "{title}");
+        let gift = json!({ "gifter_username": "Luis", "gifted_usernames": ["a", "b"] });
+        let (event, user, title) = alert("GiftedSubscriptionsEvent", gift);
+        assert_eq!((event, user.as_str()), (TwitchAlertEvent::Gift, "Luis"));
+        assert!(title.contains('2'), "{title}");
+        let host = json!({ "host_username": "Eva", "number_viewers": 12 });
+        assert_eq!(alert("StreamHostEvent", host).0, TwitchAlertEvent::Host);
     }
 
     #[test]

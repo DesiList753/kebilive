@@ -155,6 +155,8 @@ pub struct Compositor {
     alert: twitch_alerts::Shown,
     twitch_layers: Vec<Layer>,
     twitch_preview_only: bool,
+    /// Las alertas de Kick: van encima de todo, en el frame común.
+    common_alert_layers: Vec<Layer>,
 }
 
 impl Compositor {
@@ -179,6 +181,7 @@ impl Compositor {
             alert: twitch_alerts::Shown::default(),
             twitch_layers: Vec::new(),
             twitch_preview_only: false,
+            common_alert_layers: Vec::new(),
         }
     }
 
@@ -442,6 +445,7 @@ impl Compositor {
         }
         // Con la animación acabada, esto ya es su estado final.
         self.chat_settling &= self.chat_animating();
+        layers.append(&mut self.common_alert_layers);
         self.alert.settling &= self.alert.animating(self.clock);
         layers
     }
