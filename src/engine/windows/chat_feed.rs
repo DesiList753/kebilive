@@ -140,7 +140,7 @@ impl Feed {
         }
         let (tx, rx) = sync_channel(1);
         self.job = Some(rx);
-        platform::process::spawn_detached("midulive-chat-feed", move || {
+        platform::process::spawn_detached("kebilive-chat-feed", move || {
             let _ = tx.send(build(style, size, &messages, live, shown, rows));
         });
     }

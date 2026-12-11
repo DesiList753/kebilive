@@ -179,7 +179,7 @@ impl ScreenCapture {
             // Sólo audio: lo que suena por la salida predeterminada.
             let stop = cancelled.clone();
             let spawned = audio.and_then(|input| {
-                std::thread::Builder::new().name("midulive-system-audio".into()).spawn(move || system_audio(&input, &stop)).ok()
+                std::thread::Builder::new().name("kebilive-system-audio".into()).spawn(move || system_audio(&input, &stop)).ok()
             });
             return Self { cancelled, thread: spawned };
         };
@@ -187,7 +187,7 @@ impl ScreenCapture {
         // deprisa y no hace falta copiar los frames que nadie va a componer.
         let min_interval = Duration::from_secs_f64(0.9 / f64::from(video.fps.max(1)));
         let stop = cancelled.clone();
-        let spawned = std::thread::Builder::new().name("midulive-screen".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("kebilive-screen".into()).spawn(move || {
             let mut warned = false;
             while !stop.load(Ordering::Relaxed) {
                 let session = open(&target, &slot, active.clone(), min_interval);
@@ -274,7 +274,7 @@ impl Drop for ScreenCapture {
         if let Some(thread) = self.thread.take() {
             thread.thread().unpark();
             // Cerrar la sesión tarda poco, pero no se hace esperar a quien suelta la captura.
-            platform::process::spawn_detached("midulive-screen-stop", move || {
+            platform::process::spawn_detached("kebilive-screen-stop", move || {
                 let _ = thread.join();
             });
         }
@@ -301,7 +301,7 @@ impl AvCapture {
     pub fn camera(device_id: &str, slot: Arc<FrameSlot>, canvas: (u32, u32), active: Arc<AtomicBool>) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
         let (stop, id) = (cancelled.clone(), device_id.to_string());
-        let spawned = std::thread::Builder::new().name("midulive-camera-watch".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("kebilive-camera-watch".into()).spawn(move || {
             let mut warned = false;
             while !stop.load(Ordering::Relaxed) {
                 let capture = open_camera(&id, &slot, canvas, &active);
@@ -389,7 +389,7 @@ impl Drop for AvCapture {
             cancelled.store(true, Ordering::Relaxed);
             thread.thread().unpark();
             // Soltar la cámara espera a su último frame: no se hace esperar a quien la suelta.
-            platform::process::spawn_detached("midulive-camera-stop", move || {
+            platform::process::spawn_detached("kebilive-camera-stop", move || {
                 let _ = thread.join();
             });
         }

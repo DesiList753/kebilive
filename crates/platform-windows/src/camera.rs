@@ -106,7 +106,7 @@ impl CameraCapture {
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
         let (device, id, stop_flag, closed_flag) = (device.clone(), id.to_string(), stop.clone(), closed.clone());
         let thread = std::thread::Builder::new()
-            .name("midulive-camera".into())
+            .name("kebilive-camera".into())
             .spawn(move || {
                 // SAFETY: se empareja con `CoUninitialize` al salir si tuvo éxito.
                 let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
@@ -544,11 +544,11 @@ mod tests {
         }
     }
 
-    /// Con `MIDULIVE_TEST_CAMERA=<id>` (o `1` para la primera), la abre y
+    /// Con `KEBILIVE_TEST_CAMERA=<id>` (o `1` para la primera), la abre y
     /// comprueba que entrega frames opacos sin crear una textura por frame.
     #[test]
     fn captures_frames_from_a_camera() {
-        let Ok(wanted) = std::env::var("MIDULIVE_TEST_CAMERA") else { return };
+        let Ok(wanted) = std::env::var("KEBILIVE_TEST_CAMERA") else { return };
         let id = if wanted == "1" { cameras().first().expect("sin cámaras").id.clone() } else { wanted };
         let device = Device::shared().expect("sin GPU");
         let (tx, rx) = std::sync::mpsc::channel::<Arc<Texture>>();

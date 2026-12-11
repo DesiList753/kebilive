@@ -127,8 +127,8 @@ pub fn diagnose(
             )
             .into(),
             fix: tr(
-                "Actualiza el controlador de la tarjeta gráfica y reinicia Midulive; si sigue igual, reinicia el PC. En una máquina virtual, activa la aceleración 3D.",
-                "Update the graphics driver and restart Midulive; if it persists, restart the PC. In a virtual machine, turn on 3D acceleration.",
+                "Actualiza el controlador de la tarjeta gráfica y reinicia KebiLive; si sigue igual, reinicia el PC. En una máquina virtual, activa la aceleración 3D.",
+                "Update the graphics driver and restart KebiLive; if it persists, restart the PC. In a virtual machine, turn on 3D acceleration.",
             )
             .into(),
             action: None,

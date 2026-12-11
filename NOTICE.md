@@ -1,3 +1,11 @@
+# KebiLive
+
+Copyright © 2026 Desi — <https://github.com/DesiList753/kebilive>
+
+KebiLive is a modified version of Midulive, released under the same license and the additional terms below, which still apply to all of it.
+
+> Based on Midulive by midudev (https://github.com/midudev/midulive)
+
 # Midulive
 
 Copyright © 2026 Miguel Ángel Durán (midudev) — <https://github.com/midudev/midulive>

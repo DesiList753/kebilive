@@ -1,11 +1,11 @@
 /// Ajustes que se incrustan al compilar (los leen `option_env!`). No van en el
 /// código: cada build usa los suyos, del entorno o de `.env.local` (ignorado por git).
 const BUILD_SETTINGS: [&str; 5] = [
-    "MIDULIVE_TWITCH_CLIENT_ID",
-    "MIDULIVE_YOUTUBE_CLIENT_ID",
-    "MIDULIVE_YOUTUBE_CLIENT_SECRET",
-    "MIDULIVE_KICK_CLIENT_ID",
-    "MIDULIVE_KICK_CLIENT_SECRET",
+    "KEBILIVE_TWITCH_CLIENT_ID",
+    "KEBILIVE_YOUTUBE_CLIENT_ID",
+    "KEBILIVE_YOUTUBE_CLIENT_SECRET",
+    "KEBILIVE_KICK_CLIENT_ID",
+    "KEBILIVE_KICK_CLIENT_SECRET",
 ];
 
 fn main() {
@@ -57,13 +57,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "midudev"
-            VALUE "FileDescription", "Midulive"
+            VALUE "CompanyName", "Desi"
+            VALUE "FileDescription", "KebiLive"
             VALUE "FileVersion", "{version}"
-            VALUE "InternalName", "midulive"
-            VALUE "LegalCopyright", "© 2026 Miguel Ángel Durán (midudev)"
-            VALUE "OriginalFilename", "midulive.exe"
-            VALUE "ProductName", "Midulive"
+            VALUE "InternalName", "kebilive"
+            VALUE "LegalCopyright", "© 2026 Desi. Based on Midulive by midudev"
+            VALUE "OriginalFilename", "kebilive.exe"
+            VALUE "ProductName", "KebiLive"
             VALUE "ProductVersion", "{version}"
         END
     END
@@ -74,7 +74,7 @@ BEGIN
 END
 "#
     );
-    let path = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("midulive.rc");
-    std::fs::write(&path, script).expect("no se pudo escribir midulive.rc");
+    let path = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("kebilive.rc");
+    std::fs::write(&path, script).expect("no se pudo escribir kebilive.rc");
     embed_resource::compile(&path, embed_resource::NONE).manifest_optional().expect("no se pudieron compilar los recursos de Windows");
 }

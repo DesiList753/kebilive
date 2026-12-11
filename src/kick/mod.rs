@@ -11,8 +11,8 @@ use crate::config::KickClient;
 /// Client ID y secreto de una app de Kick (kick.com → Ajustes → Desarrollador).
 /// Kick pide el secreto también con PKCE. Lo normal es pegarlos en Ajustes →
 /// Emisión; también se pueden fijar al compilar (en el entorno o en
-/// `.env.local`, ver `build.rs`) o al ejecutar con `MIDULIVE_KICK_CLIENT_ID` y
-/// `MIDULIVE_KICK_CLIENT_SECRET`.
+/// `.env.local`, ver `build.rs`) o al ejecutar con `KEBILIVE_KICK_CLIENT_ID` y
+/// `KEBILIVE_KICK_CLIENT_SECRET`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Credentials {
     pub id: String,
@@ -33,8 +33,8 @@ fn setting(var: &str, built: Option<&str>) -> Option<String> {
 /// La app fijada al compilar o por entorno, si la hay.
 pub fn built_in() -> Option<Credentials> {
     Some(Credentials {
-        id: setting("MIDULIVE_KICK_CLIENT_ID", option_env!("MIDULIVE_KICK_CLIENT_ID"))?,
-        secret: setting("MIDULIVE_KICK_CLIENT_SECRET", option_env!("MIDULIVE_KICK_CLIENT_SECRET"))?,
+        id: setting("KEBILIVE_KICK_CLIENT_ID", option_env!("KEBILIVE_KICK_CLIENT_ID"))?,
+        secret: setting("KEBILIVE_KICK_CLIENT_SECRET", option_env!("KEBILIVE_KICK_CLIENT_SECRET"))?,
     })
 }
 

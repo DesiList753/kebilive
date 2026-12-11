@@ -199,7 +199,7 @@ impl CaptureSession {
         let (device, stop_flag, closed_flag) = (device.clone(), stop.clone(), closed.clone());
         // Un hilo propio mantiene el apartamento de WinRT y la sesión mientras dura.
         let thread = std::thread::Builder::new()
-            .name("midulive-capture".into())
+            .name("kebilive-capture".into())
             .spawn(move || {
                 // SAFETY: se empareja con `RoUninitialize` al salir si tuvo éxito.
                 let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();

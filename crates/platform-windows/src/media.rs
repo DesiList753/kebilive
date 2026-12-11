@@ -362,10 +362,10 @@ pub(crate) unsafe fn copy_from_gpu(sample: &IMFSample, texture: &Texture) -> boo
 mod tests {
     use super::*;
 
-    /// Con `MIDULIVE_TEST_VIDEO=/ruta.mp4`, lo abre y lee imagen y sonido.
+    /// Con `KEBILIVE_TEST_VIDEO=/ruta.mp4`, lo abre y lee imagen y sonido.
     #[test]
     fn reads_frames_and_audio_from_a_file() {
-        let Ok(path) = std::env::var("MIDULIVE_TEST_VIDEO") else { return };
+        let Ok(path) = std::env::var("KEBILIVE_TEST_VIDEO") else { return };
         let asset = Asset::open(&path);
         println!("duración {:.2} s, audio: {}", asset.duration_secs(), asset.has_audio());
         assert!(asset.duration_secs() > 0.0);

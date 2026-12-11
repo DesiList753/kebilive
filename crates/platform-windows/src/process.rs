@@ -191,7 +191,7 @@ pub struct KeepAwake {
 impl KeepAwake {
     pub fn begin(keep_display: bool) -> Self {
         let (stop, stopped) = std::sync::mpsc::channel::<()>();
-        let spawned = std::thread::Builder::new().name("midulive-keep-awake".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("kebilive-keep-awake".into()).spawn(move || {
             let mut state = ES_CONTINUOUS | ES_SYSTEM_REQUIRED;
             if keep_display {
                 state |= ES_DISPLAY_REQUIRED;

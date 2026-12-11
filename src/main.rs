@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright © 2026 Desi. Based on Midulive by midudev.
 // Copyright © 2026 Miguel Ángel Durán (midudev). Additional terms under
 // section 7 of the license (attribution, trademarks): see NOTICE.md.
-//! Midulive: alternativa nativa a OBS para Windows. Todo el código `unsafe` (FFI
+//! KebiLive: alternativa nativa a OBS para Windows. Todo el código `unsafe` (FFI
 //! con las APIs del sistema) vive en `crates/platform-windows`, tras APIs seguras.
 #![forbid(unsafe_code)]
 // Sin ventana de consola al abrirla (ver `attach_parent_console`).
 #![windows_subsystem = "windows"]
 
 #[cfg(not(windows))]
-compile_error!("Midulive sólo funciona en Windows.");
+compile_error!("KebiLive sólo funciona en Windows.");
 
 #[macro_use]
 mod i18n;
@@ -30,7 +31,7 @@ fn main() {
     }
     logging::init();
     log::info!(
-        "Midulive {} · Windows {} · {}",
+        "KebiLive {} · Windows {} · {}",
         env!("CARGO_PKG_VERSION"),
         platform::process::os_version().unwrap_or_default(),
         platform::process::cpu_brand().unwrap_or_default(),

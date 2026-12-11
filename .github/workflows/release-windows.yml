@@ -4,9 +4,9 @@ name: Windows release
 # y sus SHA-256 (no llevan firma, así que no hay ninguna clave que guardar). A
 # mano (Run workflow) se añaden a una versión ya publicada o se reintenta.
 #
-# Necesita el secreto MIDULIVE_TWITCH_CLIENT_ID (el mismo de .env.local); los de
-# YouTube (MIDULIVE_YOUTUBE_CLIENT_ID y MIDULIVE_YOUTUBE_CLIENT_SECRET) y los de Kick
-# (MIDULIVE_KICK_CLIENT_ID y MIDULIVE_KICK_CLIENT_SECRET) son opcionales.
+# Necesita el secreto KEBILIVE_TWITCH_CLIENT_ID (el mismo de .env.local); los de
+# YouTube (KEBILIVE_YOUTUBE_CLIENT_ID y KEBILIVE_YOUTUBE_CLIENT_SECRET) y los de Kick
+# (KEBILIVE_KICK_CLIENT_ID y KEBILIVE_KICK_CLIENT_SECRET) son opcionales.
 on:
   release:
     types: [published]
@@ -39,11 +39,11 @@ jobs:
       - name: Package
         shell: bash
         env:
-          MIDULIVE_TWITCH_CLIENT_ID: ${{ secrets.MIDULIVE_TWITCH_CLIENT_ID }}
-          MIDULIVE_YOUTUBE_CLIENT_ID: ${{ secrets.MIDULIVE_YOUTUBE_CLIENT_ID }}
-          MIDULIVE_YOUTUBE_CLIENT_SECRET: ${{ secrets.MIDULIVE_YOUTUBE_CLIENT_SECRET }}
-          MIDULIVE_KICK_CLIENT_ID: ${{ secrets.MIDULIVE_KICK_CLIENT_ID }}
-          MIDULIVE_KICK_CLIENT_SECRET: ${{ secrets.MIDULIVE_KICK_CLIENT_SECRET }}
+          KEBILIVE_TWITCH_CLIENT_ID: ${{ secrets.KEBILIVE_TWITCH_CLIENT_ID }}
+          KEBILIVE_YOUTUBE_CLIENT_ID: ${{ secrets.KEBILIVE_YOUTUBE_CLIENT_ID }}
+          KEBILIVE_YOUTUBE_CLIENT_SECRET: ${{ secrets.KEBILIVE_YOUTUBE_CLIENT_SECRET }}
+          KEBILIVE_KICK_CLIENT_ID: ${{ secrets.KEBILIVE_KICK_CLIENT_ID }}
+          KEBILIVE_KICK_CLIENT_SECRET: ${{ secrets.KEBILIVE_KICK_CLIENT_SECRET }}
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           if [ "v$VERSION" != "$TAG" ]; then
@@ -51,7 +51,7 @@ jobs:
             exit 1
           fi
           ./scripts/package-windows.sh
-          if [ ! -f "dist/Midulive-$VERSION-windows-x64-setup.exe" ]; then
+          if [ ! -f "dist/KebiLive-$VERSION-windows-x64-setup.exe" ]; then
             echo "::error::No se hizo el instalador"
             exit 1
           fi
@@ -60,4 +60,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/Midulive-*-windows-x64* --clobber
+        run: gh release upload "$TAG" dist/KebiLive-*-windows-x64* --clobber

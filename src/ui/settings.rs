@@ -194,7 +194,7 @@ impl Render for SettingsNav {
                     .on_click(move |_, _, cx| view.update(cx, |this, cx| this.set_tab(ix, cx)))
             }))
             .child(div().flex_1())
-            .child(div().px_2().text_xs().text_color(theme.muted_foreground).child(concat!("Midulive ", env!("CARGO_PKG_VERSION"))))
+            .child(div().px_2().text_xs().text_color(theme.muted_foreground).child(concat!("KebiLive ", env!("CARGO_PKG_VERSION"))))
     }
 }
 
@@ -684,9 +684,9 @@ fn twitch_block(ix: usize, dest: &Destination, main: &Entity<MainView>, m: &Main
                 .child(Switch::new(("enhanced", ix)).small().checked(dest.enhanced).on_change(set_twitch(&main, id, TwitchOption::Enhanced))),
         )
         .child(hint(tr(
-            "Midulive codifica aquí las calidades que pide Twitch (con el codificador de la tarjeta gráfica, sin CPU) y las envía juntas: \
+            "KebiLive codifica aquí las calidades que pide Twitch (con el codificador de la tarjeta gráfica, sin CPU) y las envía juntas: \
              tus espectadores eligen calidad sin depender de la transcodificación de Twitch.",
-            "Midulive encodes the qualities Twitch asks for here (on the graphics card's encoder, no CPU) and sends them \
+            "KebiLive encodes the qualities Twitch asks for here (on the graphics card's encoder, no CPU) and sends them \
              together: your viewers pick a quality without relying on Twitch transcoding.",
         )))
         .when(dest.enhanced, |el| {
@@ -1594,8 +1594,8 @@ impl SettingsView {
                         el.child(
                             notice(
                                 tr(
-                                    "Falta el permiso de Accesibilidad: actívalo para Midulive en Ajustes del Sistema.",
-                                    "Accessibility permission missing: turn it on for Midulive in System Settings.",
+                                    "Falta el permiso de Accesibilidad: actívalo para KebiLive en Ajustes del Sistema.",
+                                    "Accessibility permission missing: turn it on for KebiLive in System Settings.",
                                 ),
                                 cx,
                             )

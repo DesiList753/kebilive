@@ -143,7 +143,7 @@ fn fetch(
         let (host, port, path) = split_url(&current_url)?;
         let same_host = host.eq_ignore_ascii_case(&origin_host);
         let mut head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Midulive/{}\r\nAccept: application/json\r\nConnection: close\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: KebiLive/{}\r\nAccept: application/json\r\nConnection: close\r\n",
             env!("CARGO_PKG_VERSION")
         );
         for (name, value) in headers {

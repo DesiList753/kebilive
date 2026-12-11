@@ -53,7 +53,7 @@ const BROWSER_ARGUMENTS: &str = "--disable-features=CalculateNativeWinOcclusion 
 /// Lo que se espera a que WebView2 arranque antes de darlo por colgado.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 
-const WINDOW_CLASS: PCWSTR = w!("MiduliveWebHost");
+const WINDOW_CLASS: PCWSTR = w!("KebiLiveWebHost");
 
 /// Lo que hace falta para abrir una página.
 #[derive(Clone, Debug)]
@@ -95,7 +95,7 @@ impl WebPage {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         let shared = (device.clone(), stop.clone(), awake.clone(), failed.clone());
         let thread = std::thread::Builder::new()
-            .name("midulive-web".into())
+            .name("kebilive-web".into())
             .spawn(move || {
                 let (device, stop, awake, failed) = shared;
                 // Dormida no se entrega nada: en la generación de Windows 10 (Server 2022)
@@ -198,7 +198,7 @@ impl HiddenWindow {
             let window = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 WINDOW_CLASS,
-                w!("Midulive"),
+                w!("KebiLive"),
                 WS_POPUP,
                 0,
                 0,
@@ -490,7 +490,7 @@ mod tests {
             width,
             height,
             user_script: Some("document.getElementById('box').style.background='rgb(255,0,0)';".into()),
-            data_dir: std::env::temp_dir().join("midulive-webview2-test"),
+            data_dir: std::env::temp_dir().join("kebilive-webview2-test"),
         };
         let (tx, rx) = mpsc::channel();
         let opened = WebPage::open(&device, setup, || true, move |frame| {

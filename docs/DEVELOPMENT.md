@@ -5,24 +5,24 @@ Requires Windows 10 or 11 on x64 (developed on Windows 11; CI also tests Windows
 ```sh
 cargo run --release                       # run
 cargo test                                # tests, including UI tests in a headless window (run them in debug)
-cargo test -p midulive-platform-windows   # tests of the Windows layer (capture, encoders, WebView2…)
+cargo test -p kebilive-platform-windows   # tests of the Windows layer (capture, encoders, WebView2…)
 ./scripts/package-windows.sh              # dist/: the installer (needs Inno Setup 6), the zip and their SHA-256
 ./scripts/make-icon.py                    # regenerate the pixel-art icon (resources/windows/AppIcon.ico)
 ./scripts/licenses.sh                     # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
 ```
 
-`MIDULIVE_TEST_VIDEO=<file>` makes the platform tests also decode that video file. The `.exe` is a GUI program: `--selftest` and `--import-obs` print to the console they were started from (in PowerShell, add `| Out-Host` so it waits for them).
+`KEBILIVE_TEST_VIDEO=<file>` makes the platform tests also decode that video file. The `.exe` is a GUI program: `--selftest` and `--import-obs` print to the console they were started from (in PowerShell, add `| Out-Host` so it waits for them).
 
 ## Platform credentials
 
 Twitch, YouTube and Kick sign-in need OAuth apps of your own. They are not in the code, so a fork can't present itself as this app. Put them in `.env.local` (ignored by git); `build.rs` embeds them at compile time:
 
 ```sh
-MIDULIVE_TWITCH_CLIENT_ID=...
-MIDULIVE_YOUTUBE_CLIENT_ID=...
-MIDULIVE_YOUTUBE_CLIENT_SECRET=...
-MIDULIVE_KICK_CLIENT_ID=...
-MIDULIVE_KICK_CLIENT_SECRET=...
+KEBILIVE_TWITCH_CLIENT_ID=...
+KEBILIVE_YOUTUBE_CLIENT_ID=...
+KEBILIVE_YOUTUBE_CLIENT_SECRET=...
+KEBILIVE_KICK_CLIENT_ID=...
+KEBILIVE_KICK_CLIENT_SECRET=...
 ```
 
 Environment variables with the same names work too, at build time or at run time. If you create `.env.local` after a build, `touch build.rs`.
@@ -41,26 +41,26 @@ Environment variables with the same names work too, at build time or at run time
 2. Commit it as `chore(release): vX.Y.Z` and push it.
 3. Publish the release on GitHub with the tag `vX.Y.Z`, for example with `gh release create vX.Y.Z --generate-notes`.
 
-When a release is published, [`.github/workflows/release-windows.yml`](../.github/workflows/release-windows.yml) checks out its tag on a Windows runner, installs Inno Setup, runs `scripts/package-windows.sh` and attaches `Midulive-X.Y.Z-windows-x64-setup.exe`, `Midulive-X.Y.Z-windows-x64.zip` and their SHA-256 files to the release, about 20 minutes later. It stops if the tag and the version in `Cargo.toml` don't match. It needs the repository secret `MIDULIVE_TWITCH_CLIENT_ID` (the value in `.env.local`) and, if YouTube sign-in should work out of the box, `MIDULIVE_YOUTUBE_CLIENT_ID` and `MIDULIVE_YOUTUBE_CLIENT_SECRET` (and the same for Kick with `MIDULIVE_KICK_CLIENT_ID` and `MIDULIVE_KICK_CLIENT_SECRET`). To retry it, or to add the build to a release published earlier, run the workflow by hand with the tag.
+When a release is published, [`.github/workflows/release-windows.yml`](../.github/workflows/release-windows.yml) checks out its tag on a Windows runner, installs Inno Setup, runs `scripts/package-windows.sh` and attaches `KebiLive-X.Y.Z-windows-x64-setup.exe`, `KebiLive-X.Y.Z-windows-x64.zip` and their SHA-256 files to the release, about 20 minutes later. It stops if the tag and the version in `Cargo.toml` don't match. It needs the repository secret `KEBILIVE_TWITCH_CLIENT_ID` (the value in `.env.local`) and, if YouTube sign-in should work out of the box, `KEBILIVE_YOUTUBE_CLIENT_ID` and `KEBILIVE_YOUTUBE_CLIENT_SECRET` (and the same for Kick with `KEBILIVE_KICK_CLIENT_ID` and `KEBILIVE_KICK_CLIENT_SECRET`). To retry it, or to add the build to a release published earlier, run the workflow by hand with the tag.
 
-The installer ([`resources/windows/installer.iss`](../resources/windows/installer.iss)) installs for the current user in `%LOCALAPPDATA%\Programs\Midulive`, without administrator rights, adds Midulive to the Start menu and installs newer versions over the old one. Uninstalling keeps settings and logs. Neither the installer nor the `.exe` is signed, so SmartScreen warns the first time they are opened.
+The installer ([`resources/windows/installer.iss`](../resources/windows/installer.iss)) installs for the current user in `%LOCALAPPDATA%\Programs\KebiLive`, without administrator rights, adds KebiLive to the Start menu and installs newer versions over the old one. Uninstalling keeps settings and logs. Neither the installer nor the `.exe` is signed, so SmartScreen warns the first time they are opened.
 
 ### How the app updates
 
-The app asks GitHub for the latest release of this repository when it opens and every 6 hours (**Settings → General → Check for updates**). It only offers releases that include `Midulive-X.Y.Z-windows-x64.zip` and its SHA-256. If one is newer, an **Update** button shows up in the title bar and opens the release page to download the installer: without a code signature there is nothing to check a download against, so the app doesn't install anything by itself.
+The app asks GitHub for the latest release of this repository when it opens and every 6 hours (**Settings → General → Check for updates**). It only offers releases that include `KebiLive-X.Y.Z-windows-x64.zip` and its SHA-256. If one is newer, an **Update** button shows up in the title bar and opens the release page to download the installer: without a code signature there is nothing to check a download against, so the app doesn't install anything by itself.
 
 The profile remembers the last version that opened it (`last_version`). When a newer one opens it, the app reads the notes of every release in between from GitHub and shows them as a timeline, so skipping versions loses nothing. Profiles saved before that field existed count as coming from 0.4.0. Without network, it tries again the next time.
 
 ## Diagnostics
 
-The app logs to `%LOCALAPPDATA%\Midulive\Logs\midulive.log` (`MIDULIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `MIDULIVE_CONFIG_DIR` uses an alternative settings folder.
+The app logs to `%LOCALAPPDATA%\KebiLive\Logs\kebilive.log` (`KEBILIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `KEBILIVE_CONFIG_DIR` uses an alternative settings folder.
 
-`MIDULIVE_UPDATE_FROM=0.1.0` makes the app look for updates as if it were that version.
+`KEBILIVE_UPDATE_FROM=0.1.0` makes the app look for updates as if it were that version.
 
-`MIDULIVE_FAULTS` simulates failures to rehearse recovery (seconds after each capture starts; each happens once): `screen-stop`, `camera-stall`, `mic-stall`. In PowerShell:
+`KEBILIVE_FAULTS` simulates failures to rehearse recovery (seconds after each capture starts; each happens once): `screen-stop`, `camera-stall`, `mic-stall`. In PowerShell:
 
 ```powershell
-$env:MIDULIVE_FAULTS = "screen-stop=15,camera-stall=20,mic-stall=25"; cargo run --release
+$env:KEBILIVE_FAULTS = "screen-stop=15,camera-stall=20,mic-stall=25"; cargo run --release
 ```
 
 End-to-end test without the UI (composites, encodes, records and streams):
@@ -68,7 +68,7 @@ End-to-end test without the UI (composites, encodes, records and streams):
 ```sh
 cargo run -- --selftest --secs 5 rtmp://127.0.0.1:1935/live
 cargo run -- --selftest --list    # detected displays, windows, cameras and microphones
-MIDULIVE_FRAME_TIMINGS=1 cargo run --release -- --selftest --1080p60 --secs 10   # per-frame timings
+KEBILIVE_FRAME_TIMINGS=1 cargo run --release -- --selftest --1080p60 --secs 10   # per-frame timings
 ```
 
 Selftest options: `--hevc`, `--software`, `--flv`, `--camera`, `--mic`, `--display`, `--window <id>`, `--video <path>`, `--browser <url>`, `--effects`, `--remove-bg`, `--vertical`, `--late-vertical`, `--preview-vertical`, `--transition`, `--snapshot <file.png>`.
@@ -118,7 +118,7 @@ crates/platform-windows/  safe wrappers over the Windows APIs: Windows.Graphics.
                        FFI lives here
 ```
 
-The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (Win32 and COM calls, WinRT, texture memory) lives in `crates/platform-windows`, which the app uses under the name `platform`, with a `SAFETY` comment on every block (`cargo clippy -p midulive-platform-windows -- -W clippy::undocumented_unsafe_blocks`).
+The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (Win32 and COM calls, WinRT, texture memory) lives in `crates/platform-windows`, which the app uses under the name `platform`, with a `SAFETY` comment on every block (`cargo clippy -p kebilive-platform-windows -- -W clippy::undocumented_unsafe_blocks`).
 
 ## Translations
 

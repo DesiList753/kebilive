@@ -382,15 +382,15 @@ mod tests {
         assert_eq!(card.texts.len(), 4, "inicial, nombre y los dos trozos de texto");
     }
 
-    /// Guarda las tarjetas en `MIDULIVE_CHAT_PNG` (y la alerta junto a ella) para verlas.
+    /// Guarda las tarjetas en `KEBILIVE_CHAT_PNG` (y la alerta junto a ella) para verlas.
     #[test]
     #[ignore]
     fn chat_card_png() {
-        let path = std::env::var("MIDULIVE_CHAT_PNG").expect("MIDULIVE_CHAT_PNG");
-        // Con `MIDULIVE_CHAT_IMAGE=/ruta.png`, esa imagen hace de avatar y de emoji.
+        let path = std::env::var("KEBILIVE_CHAT_PNG").expect("KEBILIVE_CHAT_PNG");
+        // Con `KEBILIVE_CHAT_IMAGE=/ruta.png`, esa imagen hace de avatar y de emoji.
         let image: Option<std::sync::Arc<[u8]>> =
-            std::env::var("MIDULIVE_CHAT_IMAGE").ok().map(|path| std::fs::read(path).unwrap().into());
-        let text = "¿Alguien ha probado :a: ya el nuevo modo de Midulive para enseñar mensajes del chat en el directo? 🚀 :a::a:";
+            std::env::var("KEBILIVE_CHAT_IMAGE").ok().map(|path| std::fs::read(path).unwrap().into());
+        let text = "¿Alguien ha probado :a: ya el nuevo modo de KebiLive para enseñar mensajes del chat en el directo? 🚀 :a::a:";
         let emotes: Vec<_> = image.iter().flat_map(|i| text.match_indices(":a:").map(|(at, _)| (at..at + 3, i.clone()))).collect();
         let save = |card: Card, path: &str| {
             let mut bitmap = text::draw_card(&card).unwrap();

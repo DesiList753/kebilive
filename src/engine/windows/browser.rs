@@ -34,7 +34,7 @@ impl BrowserCapture {
         let (source, stopped) = (source.clone(), stop.clone());
         // WebView2 tarda en arrancar: la página se abre y se vigila en su hilo.
         let thread = std::thread::Builder::new()
-            .name("midulive-browser".into())
+            .name("kebilive-browser".into())
             .spawn(move || watch(&source, &slot, &active, &stopped));
         if let Err(e) = &thread {
             log::warn!("No se pudo crear el hilo de la fuente de navegador: {e}");
@@ -49,7 +49,7 @@ impl Drop for BrowserCapture {
         if let Some(thread) = self.thread.take() {
             thread.thread().unpark();
             // Cerrar el navegador tarda: no se hace esperar a quien suelta la captura.
-            platform::process::spawn_detached("midulive-browser-stop", move || {
+            platform::process::spawn_detached("kebilive-browser-stop", move || {
                 let _ = thread.join();
             });
         }
@@ -71,7 +71,7 @@ fn watch(source: &BrowserSource, slot: &FrameSlot, active: &Arc<AtomicBool>, sto
         width: source.width.clamp(16, 4096),
         height: source.height.clamp(16, 4096),
         user_script: (!source.css.trim().is_empty()).then(|| css_script(&source.css)),
-        data_dir: dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("Midulive").join("WebView2"),
+        data_dir: dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("KebiLive").join("WebView2"),
     };
     let interval = Duration::from_nanos(1_000_000_000 / u64::from(source.fps.clamp(1, 60)));
     // La última imagen que entregó la página, a la espera de su turno: la

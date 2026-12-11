@@ -189,7 +189,7 @@ pub struct Destination {
     /// Lienzo que recibe (sólo cuenta con el lienzo vertical activado).
     #[serde(default)]
     pub canvas: Canvas,
-    /// Twitch Enhanced Broadcasting: Midulive codifica las calidades que pide
+    /// Twitch Enhanced Broadcasting: KebiLive codifica las calidades que pide
     /// Twitch y las envía juntas por una sola conexión.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub enhanced: bool,
@@ -1671,7 +1671,7 @@ pub struct Config {
     /// Buscar versiones nuevas al abrir la app y cada pocas horas (Ajustes →
     /// General). Activado por defecto; sólo se instalan al pedirlo.
     pub check_updates: bool,
-    /// Última versión de Midulive que abrió este perfil. Al abrirlo una más
+    /// Última versión de KebiLive que abrió este perfil. Al abrirlo una más
     /// nueva, enseña las novedades de las que hay en medio.
     #[serde(default = "version_before_whats_new")]
     pub last_version: String,
@@ -1812,7 +1812,7 @@ impl Default for Config {
     }
 }
 
-/// Perfil de las pruebas (en vez de `MIDULIVE_CONFIG_DIR`: cambiar el entorno
+/// Perfil de las pruebas (en vez de `KEBILIVE_CONFIG_DIR`: cambiar el entorno
 /// con otros hilos en marcha no es seguro).
 #[cfg(test)]
 static TEST_DIR: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
@@ -1844,17 +1844,36 @@ impl Config {
         if let Some(dir) = TEST_DIR.read().unwrap_or_else(|e| e.into_inner()).clone() {
             return dir.join("config.json");
         }
-        // MIDULIVE_CONFIG_DIR permite perfiles alternativos (y pruebas sin tocar el real).
-        if let Some(dir) = std::env::var_os("MIDULIVE_CONFIG_DIR") {
+        // KEBILIVE_CONFIG_DIR permite perfiles alternativos (y pruebas sin tocar el real).
+        if let Some(dir) = std::env::var_os("KEBILIVE_CONFIG_DIR") {
             return PathBuf::from(dir).join("config.json");
         }
         let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-        base.join("Midulive").join("config.json")
+        base.join("KebiLive").join("config.json")
+    }
+
+    /// Perfil de Midulive, de donde viene KebiLive: se lee la primera vez, si
+    /// KebiLive aún no tiene el suyo. El original no se toca.
+    fn legacy_path() -> Option<PathBuf> {
+        if cfg!(test) || std::env::var_os("KEBILIVE_CONFIG_DIR").is_some() {
+            return None;
+        }
+        Some(dirs::config_dir()?.join("Midulive").join("config.json"))
     }
 
     pub fn load() -> Self {
         let path = Self::path();
-        let mut cfg: Config = match std::fs::read(&path) {
+        let read = match std::fs::read(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match Self::legacy_path().map(|old| (std::fs::read(&old), old)) {
+                Some((Ok(bytes), old)) => {
+                    log::info!("Configuración importada de {}", old.display());
+                    Ok(bytes)
+                }
+                _ => Err(e),
+            },
+            read => read,
+        };
+        let mut cfg: Config = match read {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(cfg) => cfg,
                 Err(e) => {

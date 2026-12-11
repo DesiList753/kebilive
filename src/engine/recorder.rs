@@ -68,7 +68,7 @@ impl Recorder {
         let (bytes2, error2, delivery2) = (bytes.clone(), error.clone(), delivery.clone());
         let space_dir = PathBuf::from(dir);
         let worker = std::thread::Builder::new()
-            .name("midulive-record".into())
+            .name("kebilive-record".into())
             .spawn(move || {
                 let mut state = Rebase::default();
                 let mut next_space_check = std::time::Instant::now();
@@ -192,10 +192,10 @@ fn check_free_space(dir: &Path) -> std::io::Result<()> {
 
 fn unique_path(dir: &Path, ext: &str) -> PathBuf {
     let stamp = local_timestamp();
-    let mut path = dir.join(format!("Midulive {stamp}.{ext}"));
+    let mut path = dir.join(format!("KebiLive {stamp}.{ext}"));
     let mut n = 2;
     while path.exists() {
-        path = dir.join(format!("Midulive {stamp} ({n}).{ext}"));
+        path = dir.join(format!("KebiLive {stamp} ({n}).{ext}"));
         n += 1;
     }
     path
@@ -1113,10 +1113,10 @@ mod tests {
     }
 
     /// Con el codificador de verdad: dos sesiones con perfiles distintos (otro
-    /// SPS) en el mismo MP4. `MIDULIVE_MP4_OUT` guarda el archivo para
+    /// SPS) en el mismo MP4. `KEBILIVE_MP4_OUT` guarda el archivo para
     /// decodificarlo (p. ej. `ffmpeg -v error -i ARCHIVO -f null -`).
     #[test]
-    #[ignore = "codificador real; deja el MP4 en MIDULIVE_MP4_OUT"]
+    #[ignore = "codificador real; deja el MP4 en KEBILIVE_MP4_OUT"]
     fn codec_change_mid_recording_with_real_encoders() {
         use crate::config::{EncoderKind, H264Profile, RateControl};
         use crate::engine::sys::test_frame;
@@ -1147,7 +1147,7 @@ mod tests {
         let (descriptions, stsc) = video_descriptions(&bytes);
         assert_eq!(descriptions, 2, "Main y High tienen SPS distintos");
         assert_eq!(stsc.len(), 2);
-        if let Some(path) = std::env::var_os("MIDULIVE_MP4_OUT") {
+        if let Some(path) = std::env::var_os("KEBILIVE_MP4_OUT") {
             std::fs::write(path, &bytes).unwrap();
         }
     }

@@ -1,5 +1,7 @@
 # Trademarks
 
+KebiLive is based on Midulive but is not Midulive: it has its own name and icon, and it is not affiliated with or endorsed by midudev. The terms below are midudev's, and they still apply to KebiLive and to anything built from it.
+
 "Midulive" and the Midulive icon are trademarks of Miguel Ángel Durán (midudev). The GPL-3.0 license covers the code, not the name or the icon (see the additional terms in [NOTICE.md](NOTICE.md)).
 
 **You may:**

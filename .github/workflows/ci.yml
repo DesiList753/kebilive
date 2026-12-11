@@ -54,4 +54,4 @@ jobs:
       # arriba: así se ven las dos.
       - name: Test platform layer
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: cargo test --locked -p midulive-platform-windows
+        run: cargo test --locked -p kebilive-platform-windows

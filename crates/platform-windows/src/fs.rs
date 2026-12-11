@@ -23,6 +23,6 @@ mod tests {
     #[test]
     fn reports_free_space_of_an_existing_folder() {
         assert!(super::free_space(&std::env::temp_dir()).is_some_and(|bytes| bytes > 0));
-        assert!(super::free_space(std::path::Path::new(r"Z:\no\existe\midulive")).is_none());
+        assert!(super::free_space(std::path::Path::new(r"Z:\no\existe\kebilive")).is_none());
     }
 }

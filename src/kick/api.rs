@@ -197,7 +197,7 @@ fn handle_redirect(mut stream: TcpStream, state: &str) -> Result<Option<String>>
     };
     let (method, target) = (parts.next(), parts.next().unwrap_or("/"));
     if method != Some("GET") || !target.starts_with("/callback") {
-        respond(&mut stream, "404 Not Found", "Midulive", "");
+        respond(&mut stream, "404 Not Found", "KebiLive", "");
         return Ok(None);
     }
     let params = query_params(target);
@@ -208,7 +208,7 @@ fn handle_redirect(mut stream: TcpStream, state: &str) -> Result<Option<String>>
             &mut stream,
             "400 Bad Request",
             tr("Petición no válida", "Invalid request"),
-            tr("Vuelve a Midulive e inténtalo de nuevo.", "Go back to Midulive and try again."),
+            tr("Vuelve a KebiLive e inténtalo de nuevo.", "Go back to KebiLive and try again."),
         );
         return Ok(None);
     }
@@ -220,14 +220,14 @@ fn handle_redirect(mut stream: TcpStream, state: &str) -> Result<Option<String>>
         bail!("{}", trf!("Kick devolvió un error: {error}", "Kick returned an error: {error}"));
     }
     let Some(code) = param("code") else {
-        respond(&mut stream, "400 Bad Request", "Midulive", "");
+        respond(&mut stream, "400 Bad Request", "KebiLive", "");
         return Ok(None);
     };
     respond(
         &mut stream,
         "200 OK",
         tr("Kick conectado", "Kick connected"),
-        tr("Ya puedes cerrar esta pestaña y volver a Midulive.", "You can now close this tab and go back to Midulive."),
+        tr("Ya puedes cerrar esta pestaña y volver a KebiLive.", "You can now close this tab and go back to KebiLive."),
     );
     Ok(Some(code))
 }

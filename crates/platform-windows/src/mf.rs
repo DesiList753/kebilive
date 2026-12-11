@@ -125,7 +125,7 @@ impl VideoEncoder {
         let (ready, opened) = sync_channel(1);
         let (device, cfg, state) = (device.clone(), cfg.clone(), shared.clone());
         let thread = std::thread::Builder::new()
-            .name("midulive-encoder".into())
+            .name("kebilive-encoder".into())
             .spawn(move || run(&device, &cfg, on_packet, &queue, &state, &ready))
             .map_err(|e| e.to_string())?;
         match opened.recv() {

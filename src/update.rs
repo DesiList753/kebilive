@@ -12,7 +12,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 
 /// Repositorio de GitHub del que salen las versiones.
-pub const REPO: &str = "DesiList753/midulive";
+pub const REPO: &str = "DesiList753/kebilive";
 
 /// Versión `X.Y.Z`, con un sufijo opcional (`-beta.1`) que va antes de la final.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -214,10 +214,10 @@ pub fn note_sections(notes: &str) -> Vec<(String, Vec<String>)> {
 
 /// El zip de `version`, como se sube a la release.
 fn zip_file(version: &Version) -> String {
-    format!("Midulive-{version}-windows-x64.zip")
+    format!("KebiLive-{version}-windows-x64.zip")
 }
 
-/// La carpeta de `midulive.exe`, o `None` si es una compilación de desarrollo:
+/// La carpeta de `kebilive.exe`, o `None` si es una compilación de desarrollo:
 /// lanzada por Cargo (`cargo run`, las pruebas) o dentro de su carpeta `target`.
 pub fn running_app() -> Option<PathBuf> {
     if std::env::var_os("CARGO_MANIFEST_DIR").is_some() {
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn picks_newer_releases_with_their_zip() {
         let name = zip_file(&v("0.4.0"));
-        assert_eq!(name, "Midulive-0.4.0-windows-x64.zip");
+        assert_eq!(name, "KebiLive-0.4.0-windows-x64.zip");
         let files = [name.clone(), format!("{name}.sha256")];
         let zip: Vec<&str> = files.iter().map(String::as_str).collect();
         let release = newer_release(github("v0.4.0", &zip), &v("0.3.0")).unwrap().unwrap();
@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(release.zip_url, format!("https://example.com/{name}"));
         assert_eq!(release.sha256_url, format!("https://example.com/{name}.sha256"));
         assert_eq!(release.notes, "## New\n\n- something");
-        let mac = ["Midulive-0.4.0-macos-arm64.zip", "Midulive-0.4.0-macos-arm64.zip.sha256"];
+        let mac = ["KebiLive-0.4.0-macos-arm64.zip", "KebiLive-0.4.0-macos-arm64.zip.sha256"];
         assert!(newer_release(github("v0.4.0", &mac), &v("0.3.0")).unwrap().is_none(), "sin zip de Windows");
         assert!(newer_release(github("v0.4.0", &zip), &v("0.4.0")).unwrap().is_none(), "la misma");
         assert!(newer_release(github("v0.4.0", &zip), &v("0.5.0")).unwrap().is_none(), "una anterior");
@@ -354,7 +354,7 @@ mod tests {
     #[test]
     fn the_new_version_is_installed_by_hand() {
         assert!(install_blocker(None).is_some());
-        assert!(install_blocker(Some(Path::new(r"C:\Users\x\Midulive"))).is_some());
+        assert!(install_blocker(Some(Path::new(r"C:\Users\x\KebiLive"))).is_some());
         assert_eq!(running_app(), None, "las pruebas las lanza Cargo");
     }
 }

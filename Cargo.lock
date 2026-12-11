@@ -3565,6 +3565,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "kebilive"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "arrayvec",
+ "async-channel",
+ "bytes",
+ "chrono",
+ "crossbeam-channel",
+ "dirs 7.0.0",
+ "embed-resource",
+ "getrandom 0.3.4",
+ "gpui-kit",
+ "gpui-pre",
+ "image",
+ "kebilive-platform-windows",
+ "log",
+ "parking_lot 0.13.0",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "webpki-roots",
+]
+
+[[package]]
+name = "kebilive-platform-windows"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "webview2-com",
+ "windows 0.62.2",
+ "windows-collections 0.3.2",
+ "windows-future 0.3.2",
+ "windows-numerics 0.3.1",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3933,46 +3973,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
-]
-
-[[package]]
-name = "midulive"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "arrayvec",
- "async-channel",
- "bytes",
- "chrono",
- "crossbeam-channel",
- "dirs 7.0.0",
- "embed-resource",
- "getrandom 0.3.4",
- "gpui-kit",
- "gpui-pre",
- "image",
- "log",
- "midulive-platform-windows",
- "parking_lot 0.13.0",
- "rustix",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "webpki-roots",
-]
-
-[[package]]
-name = "midulive-platform-windows"
-version = "0.1.0"
-dependencies = [
- "log",
- "webview2-com",
- "windows 0.62.2",
- "windows-collections 0.3.2",
- "windows-future 0.3.2",
- "windows-numerics 0.3.1",
 ]
 
 [[package]]

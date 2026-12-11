@@ -125,7 +125,7 @@ impl AudioCapture {
         let (ready, opened) = sync_channel(1);
         let (stopping, alive) = (stop.clone(), running.clone());
         let thread = std::thread::Builder::new()
-            .name("midulive-audio".into())
+            .name("kebilive-audio".into())
             .spawn(move || {
                 // Como el mezclador: con la GUI, la cámara y el codificador ocupados,
                 // recoger tarde un paquete lo deja fuera de su bloque.

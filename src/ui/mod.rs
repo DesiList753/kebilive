@@ -28,7 +28,7 @@ use gpui_kit::*;
 use std::borrow::Cow;
 
 actions!(
-    midulive,
+    kebilive,
     [
         Quit, ShowAbout, OpenSettings, ToggleStream, ToggleRecord, DeleteSelected, NudgeLeft, NudgeRight, NudgeUp, NudgeDown,
         Scene1, Scene2, Scene3, Scene4, Scene5, Scene6, Scene7, Scene8, Scene9, Undo, Redo, CopyItem, PasteItem,
@@ -78,40 +78,40 @@ pub enum AppIcon {
 impl AppIcon {
     fn path(self) -> &'static str {
         match self {
-            AppIcon::Monitor => "midulive/monitor.svg",
-            AppIcon::Window => "midulive/window.svg",
-            AppIcon::Camera => "midulive/camera.svg",
-            AppIcon::Image => "midulive/image.svg",
-            AppIcon::Type => "midulive/type.svg",
-            AppIcon::Lock => "midulive/lock.svg",
-            AppIcon::Unlock => "midulive/unlock.svg",
-            AppIcon::Volume => "midulive/volume.svg",
-            AppIcon::VolumeOff => "midulive/volume-off.svg",
-            AppIcon::MicOff => "midulive/mic-off.svg",
-            AppIcon::Radio => "midulive/radio.svg",
-            AppIcon::Record => "midulive/record.svg",
-            AppIcon::Pencil => "midulive/pencil.svg",
-            AppIcon::Layers => "midulive/layers.svg",
-            AppIcon::Timer => "midulive/timer.svg",
-            AppIcon::Play => "midulive/play.svg",
-            AppIcon::Pause => "midulive/pause.svg",
-            AppIcon::RotateCcw => "midulive/rotate-ccw.svg",
-            AppIcon::Film => "midulive/film.svg",
-            AppIcon::MessageSquare => "midulive/message-square.svg",
-            AppIcon::MessagesSquare => "midulive/messages-square.svg",
-            AppIcon::Send => "midulive/send.svg",
-            AppIcon::LogIn => "midulive/log-in.svg",
-            AppIcon::Wrench => "midulive/wrench.svg",
-            AppIcon::BadgeCheck => "midulive/badge-check.svg",
-            AppIcon::MonitorUp => "midulive/monitor-up.svg",
-            AppIcon::Blend => "midulive/blend.svg",
-            AppIcon::Smartphone => "midulive/smartphone.svg",
-            AppIcon::Megaphone => "midulive/megaphone.svg",
-            AppIcon::Gift => "midulive/gift.svg",
-            AppIcon::Users => "midulive/users.svg",
-            AppIcon::Flame => "midulive/flame.svg",
-            AppIcon::Sparkles => "midulive/sparkles.svg",
-            AppIcon::Star => "midulive/star.svg",
+            AppIcon::Monitor => "kebilive/monitor.svg",
+            AppIcon::Window => "kebilive/window.svg",
+            AppIcon::Camera => "kebilive/camera.svg",
+            AppIcon::Image => "kebilive/image.svg",
+            AppIcon::Type => "kebilive/type.svg",
+            AppIcon::Lock => "kebilive/lock.svg",
+            AppIcon::Unlock => "kebilive/unlock.svg",
+            AppIcon::Volume => "kebilive/volume.svg",
+            AppIcon::VolumeOff => "kebilive/volume-off.svg",
+            AppIcon::MicOff => "kebilive/mic-off.svg",
+            AppIcon::Radio => "kebilive/radio.svg",
+            AppIcon::Record => "kebilive/record.svg",
+            AppIcon::Pencil => "kebilive/pencil.svg",
+            AppIcon::Layers => "kebilive/layers.svg",
+            AppIcon::Timer => "kebilive/timer.svg",
+            AppIcon::Play => "kebilive/play.svg",
+            AppIcon::Pause => "kebilive/pause.svg",
+            AppIcon::RotateCcw => "kebilive/rotate-ccw.svg",
+            AppIcon::Film => "kebilive/film.svg",
+            AppIcon::MessageSquare => "kebilive/message-square.svg",
+            AppIcon::MessagesSquare => "kebilive/messages-square.svg",
+            AppIcon::Send => "kebilive/send.svg",
+            AppIcon::LogIn => "kebilive/log-in.svg",
+            AppIcon::Wrench => "kebilive/wrench.svg",
+            AppIcon::BadgeCheck => "kebilive/badge-check.svg",
+            AppIcon::MonitorUp => "kebilive/monitor-up.svg",
+            AppIcon::Blend => "kebilive/blend.svg",
+            AppIcon::Smartphone => "kebilive/smartphone.svg",
+            AppIcon::Megaphone => "kebilive/megaphone.svg",
+            AppIcon::Gift => "kebilive/gift.svg",
+            AppIcon::Users => "kebilive/users.svg",
+            AppIcon::Flame => "kebilive/flame.svg",
+            AppIcon::Sparkles => "kebilive/sparkles.svg",
+            AppIcon::Star => "kebilive/star.svg",
         }
     }
 
@@ -122,7 +122,7 @@ impl AppIcon {
 
 macro_rules! embedded_icons {
     ($($name:literal),* $(,)?) => {
-        &[$((concat!("midulive/", $name, ".svg"),
+        &[$((concat!("kebilive/", $name, ".svg"),
             include_bytes!(concat!("../../resources/icons/", $name, ".svg")) as &[u8])),*]
     };
 }
@@ -137,13 +137,13 @@ const ICONS: &[(&str, &[u8])] = embedded_icons![
 /// Logos oficiales a color (Simple Icons, CC0). Se pintan con `img()`, que
 /// respeta los colores del SVG; `svg()` sólo admite un color.
 const PLATFORM_LOGOS: &[(&str, &[u8])] = &[
-    ("midulive/platforms/youtube.svg", include_bytes!("../../resources/platforms/youtube.svg")),
-    ("midulive/platforms/twitch.svg", include_bytes!("../../resources/platforms/twitch.svg")),
-    ("midulive/platforms/kick.svg", include_bytes!("../../resources/platforms/kick.svg")),
-    ("midulive/platforms/instagram.svg", include_bytes!("../../resources/platforms/instagram.svg")),
-    ("midulive/platforms/tiktok.svg", include_bytes!("../../resources/platforms/tiktok.svg")),
-    ("midulive/platforms/x.svg", include_bytes!("../../resources/platforms/x.svg")),
-    ("midulive/platforms/facebook.svg", include_bytes!("../../resources/platforms/facebook.svg")),
+    ("kebilive/platforms/youtube.svg", include_bytes!("../../resources/platforms/youtube.svg")),
+    ("kebilive/platforms/twitch.svg", include_bytes!("../../resources/platforms/twitch.svg")),
+    ("kebilive/platforms/kick.svg", include_bytes!("../../resources/platforms/kick.svg")),
+    ("kebilive/platforms/instagram.svg", include_bytes!("../../resources/platforms/instagram.svg")),
+    ("kebilive/platforms/tiktok.svg", include_bytes!("../../resources/platforms/tiktok.svg")),
+    ("kebilive/platforms/x.svg", include_bytes!("../../resources/platforms/x.svg")),
+    ("kebilive/platforms/facebook.svg", include_bytes!("../../resources/platforms/facebook.svg")),
 ];
 
 /// Morado de Twitch.
@@ -152,7 +152,7 @@ pub const TWITCH_PURPLE: u32 = 0x9146FF;
 /// Logo de Twitch de un solo color (el del texto), como los demás iconos: el
 /// contorno con los ojos (el logo a color, como máscara, sale macizo).
 pub fn twitch_glyph() -> Icon {
-    Icon::default().path("midulive/twitch.svg")
+    Icon::default().path("kebilive/twitch.svg")
 }
 
 /// Logo de la plataforma a 18 px. RTMP personalizado usa un icono genérico.
@@ -162,13 +162,13 @@ pub fn platform_logo(platform: Platform, muted: Hsla) -> AnyElement {
 
 pub fn platform_logo_sized(platform: Platform, size: f32, muted: Hsla) -> AnyElement {
     let path = match platform {
-        Platform::YouTube => "midulive/platforms/youtube.svg",
-        Platform::Twitch => "midulive/platforms/twitch.svg",
-        Platform::Kick => "midulive/platforms/kick.svg",
-        Platform::Instagram => "midulive/platforms/instagram.svg",
-        Platform::TikTok => "midulive/platforms/tiktok.svg",
-        Platform::X => "midulive/platforms/x.svg",
-        Platform::Facebook => "midulive/platforms/facebook.svg",
+        Platform::YouTube => "kebilive/platforms/youtube.svg",
+        Platform::Twitch => "kebilive/platforms/twitch.svg",
+        Platform::Kick => "kebilive/platforms/kick.svg",
+        Platform::Instagram => "kebilive/platforms/instagram.svg",
+        Platform::TikTok => "kebilive/platforms/tiktok.svg",
+        Platform::X => "kebilive/platforms/x.svg",
+        Platform::Facebook => "kebilive/platforms/facebook.svg",
         Platform::Custom => {
             return div()
                 .flex()
@@ -307,32 +307,32 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(key!("+"), ChatZoomIn, None),
         KeyBinding::new(key!("="), ChatZoomIn, None),
         KeyBinding::new(key!("-"), ChatZoomOut, None),
-        KeyBinding::new("backspace", DeleteSelected, Some("Midulive")),
-        KeyBinding::new("delete", DeleteSelected, Some("Midulive")),
-        KeyBinding::new("left", NudgeLeft, Some("Midulive")),
-        KeyBinding::new("right", NudgeRight, Some("Midulive")),
-        KeyBinding::new("up", NudgeUp, Some("Midulive")),
-        KeyBinding::new("down", NudgeDown, Some("Midulive")),
+        KeyBinding::new("backspace", DeleteSelected, Some("KebiLive")),
+        KeyBinding::new("delete", DeleteSelected, Some("KebiLive")),
+        KeyBinding::new("left", NudgeLeft, Some("KebiLive")),
+        KeyBinding::new("right", NudgeRight, Some("KebiLive")),
+        KeyBinding::new("up", NudgeUp, Some("KebiLive")),
+        KeyBinding::new("down", NudgeDown, Some("KebiLive")),
         // En el contexto de la ventana principal: dentro de un campo de texto
         // ganan los atajos propios del campo (deshacer texto, copiar texto).
-        KeyBinding::new(key!("z"), Undo, Some("Midulive")),
-        KeyBinding::new(key!("shift-z"), Redo, Some("Midulive")),
-        KeyBinding::new(key!("y"), Redo, Some("Midulive")),
-        KeyBinding::new(key!("c"), CopyItem, Some("Midulive")),
-        KeyBinding::new(key!("v"), PasteItem, Some("Midulive")),
+        KeyBinding::new(key!("z"), Undo, Some("KebiLive")),
+        KeyBinding::new(key!("shift-z"), Redo, Some("KebiLive")),
+        KeyBinding::new(key!("y"), Redo, Some("KebiLive")),
+        KeyBinding::new(key!("c"), CopyItem, Some("KebiLive")),
+        KeyBinding::new(key!("v"), PasteItem, Some("KebiLive")),
     ]);
 }
 
 /// Menús de la app, en el idioma actual (se rehacen al cambiarlo).
 pub fn set_menus(cx: &mut App) {
     cx.set_menus([
-        Menu::new("Midulive").items([
-            MenuItem::action(tr("Acerca de Midulive", "About Midulive"), ShowAbout),
+        Menu::new("KebiLive").items([
+            MenuItem::action(tr("Acerca de KebiLive", "About KebiLive"), ShowAbout),
             MenuItem::action(tr("Buscar actualizaciones…", "Check for Updates…"), CheckForUpdates),
             MenuItem::separator(),
             MenuItem::action(tr("Ajustes…", "Settings…"), OpenSettings),
             MenuItem::separator(),
-            MenuItem::action(tr("Salir de Midulive", "Quit Midulive"), Quit),
+            MenuItem::action(tr("Salir de KebiLive", "Quit KebiLive"), Quit),
         ]),
         Menu::new(tr("Edición", "Edit")).items([
             MenuItem::action(tr("Deshacer", "Undo"), Undo),

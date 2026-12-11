@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/icon.png" width="128" height="128" alt="Midulive icon">
+  <img src="docs/icon.png" width="128" height="128" alt="KebiLive icon">
 </p>
 
-<h1 align="center">Midulive</h1>
+<h1 align="center">KebiLive</h1>
 
 <p align="center">
   <b>Go live everywhere at once, light on your PC.</b><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/DesiList753/midulive/releases/latest"><b>Download for Windows</b></a>
+  <a href="https://github.com/DesiList753/kebilive/releases/latest"><b>Download for Windows</b></a>
   &nbsp;·&nbsp;
   <a href="docs/GUIDE.md">Guide</a>
   &nbsp;·&nbsp;
@@ -18,7 +18,7 @@
 </p>
 
 > [!NOTE]
-> This is an unofficial, Windows-only fork of [Midulive](https://github.com/midudev/midulive) by midudev, not endorsed by its author. It will get its own name and icon before its first release.
+> KebiLive is a Windows-only app based on [Midulive](https://github.com/midudev/midulive) by midudev. It is an independent project, not affiliated with or endorsed by midudev. Coming from Midulive? The first time KebiLive opens it imports your Midulive settings and leaves the original untouched.
 
 ## Features
 
@@ -38,9 +38,9 @@ Screen and window capture (Windows.Graphics.Capture), compositing (Direct3D 11) 
 
 ## Install
 
-1. Download the latest `Midulive-…-windows-x64-setup.exe` from [Releases](https://github.com/DesiList753/midulive/releases/latest) and run it. It installs for your user, without administrator rights, and the next version installs over it. The `.zip` next to it runs without installing.
+1. Download the latest `KebiLive-…-windows-x64-setup.exe` from [Releases](https://github.com/DesiList753/kebilive/releases/latest) and run it. It installs for your user, without administrator rights, and the next version installs over it. The `.zip` next to it runs without installing.
 2. Neither is signed yet, so the first time SmartScreen asks you to confirm: **More info → Run anyway**.
-3. Open Midulive, add your stream keys in **Settings → Stream** (`Ctrl+,`) and hold **Start Streaming**.
+3. Open KebiLive, add your stream keys in **Settings → Stream** (`Ctrl+,`) and hold **Start Streaming**.
 
 Requires Windows 10 version 2004 or later, or Windows 11, on x64. Browser sources need the WebView2 Runtime, included in Windows 11.
 
@@ -49,7 +49,7 @@ Requires Windows 10 version 2004 or later, or Windows 11, on x64. Browser source
 You need stable Rust with the MSVC toolchain: see [Development](docs/DEVELOPMENT.md).
 
 ```sh
-git clone https://github.com/DesiList753/midulive && cd midulive
+git clone https://github.com/DesiList753/kebilive && cd kebilive
 cargo run --release
 ```
 
@@ -59,7 +59,7 @@ Signing in to Twitch, YouTube or Kick needs your own app credentials in `.env.lo
 
 To [midudev](https://github.com/midudev), who created [Midulive](https://github.com/midudev/midulive) and made it free software: this project is built on that work.
 
-To [OBS Studio](https://obsproject.com) and everyone who has built it over the years. For more than a decade they have made live streaming free and open for everyone, and their work is the bar every streaming app is measured against. Midulive is an independent project that shares no code with OBS Studio, but it owes a lot to the path they opened. Thank you.
+To [OBS Studio](https://obsproject.com) and everyone who has built it over the years. For more than a decade they have made live streaming free and open for everyone, and their work is the bar every streaming app is measured against. KebiLive is an independent project that shares no code with OBS Studio, but it owes a lot to the path they opened. Thank you.
 
 ## License
 

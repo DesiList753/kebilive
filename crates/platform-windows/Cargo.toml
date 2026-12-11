@@ -1,9 +1,9 @@
 [package]
-name = "midulive-platform-windows"
+name = "kebilive-platform-windows"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-description = "Capa segura sobre las APIs de Windows que usa Midulive (todo el FFI `unsafe` vive aquí)."
+description = "Capa segura sobre las APIs de Windows que usa KebiLive (todo el FFI `unsafe` vive aquí)."
 publish = false
 
 [dependencies]

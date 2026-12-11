@@ -48,7 +48,7 @@ impl VideoPlayer {
     pub fn start(path: &str, slot: Arc<FrameSlot>, control: Arc<VideoControl>, active: Arc<AtomicBool>, fps: u32) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
         let (path, stop, ctl) = (path.to_string(), cancelled.clone(), control.clone());
-        let spawned = std::thread::Builder::new().name("midulive-video".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("kebilive-video".into()).spawn(move || {
             platform::process::set_thread_qos(platform::process::ThreadQos::UserInitiated);
             play(&path, &slot, &ctl, &stop, &active, fps)
         });

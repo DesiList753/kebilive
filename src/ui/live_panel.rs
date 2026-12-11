@@ -1019,7 +1019,7 @@ mod tests {
     }
 
     fn config_with_accounts() -> Config {
-        let dir = std::env::temp_dir().join(format!("midulive-chat-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kebilive-chat-test-{}", std::process::id()));
         crate::config::use_test_dir(dir);
         let mut config = Config::default();
         config.audio.mic_enabled = false;
@@ -1407,7 +1407,7 @@ mod tests {
 
         // El formulario se rellena con la información del canal de Twitch.
         panel.read_with(cx, |p, cx| {
-            assert_eq!(p.title.read(cx).value().as_ref(), "Programando Midulive");
+            assert_eq!(p.title.read(cx).value().as_ref(), "Programando KebiLive");
             assert_eq!(p.tags.read(cx).value().as_ref(), "Español, programacion");
             assert_eq!(p.category_pick.as_ref().map(|c| c.id.as_str()), Some("1469308723"));
         });
