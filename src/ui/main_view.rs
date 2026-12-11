@@ -157,6 +157,13 @@ pub struct MainView {
     pub(super) enumerating_devices: bool,
     mic_slider: Entity<SliderState>,
     system_slider: Entity<SliderState>,
+    web_slider: Entity<SliderState>,
+    /// Un deslizador por canal de aplicación (`AppAudio::id`).
+    app_sliders: Vec<(u64, Entity<SliderState>, Subscription)>,
+    /// Aplicaciones que se pueden añadir al mezclador (se leen en segundo plano).
+    pub audio_apps: Vec<String>,
+    app_probe: std::sync::Arc<parking_lot::Mutex<Option<Vec<String>>>>,
+    app_probe_at: Option<Instant>,
     history: History,
     /// Pantallas conectadas en la última comprobación (`sync_displays`).
     displays_seen: Vec<u32>,
@@ -227,6 +234,8 @@ impl MainView {
             cx.new(|_| SliderState::new().min(0.).max(1.5).step(0.01).default_value(config.audio.mic_volume));
         let system_slider =
             cx.new(|_| SliderState::new().min(0.).max(1.5).step(0.01).default_value(config.audio.system_volume));
+        let web_slider =
+            cx.new(|_| SliderState::new().min(0.).max(1.5).step(0.01).default_value(config.audio.web_volume));
         let subs = vec![
             cx.subscribe(&mic_slider, |this: &mut Self, _, ev: &SliderEvent, cx| match ev {
                 SliderEvent::Change(v) => {
@@ -245,6 +254,16 @@ impl MainView {
                 }
                 SliderEvent::Release(v) => {
                     this.config.audio.system_volume = v.start();
+                    this.audio_changed(cx);
+                }
+            }),
+            cx.subscribe(&web_slider, |this: &mut Self, _, ev: &SliderEvent, cx| match ev {
+                SliderEvent::Change(v) => {
+                    this.config.audio.web_volume = v.start();
+                    this.audio_volume_dragging(cx);
+                }
+                SliderEvent::Release(v) => {
+                    this.config.audio.web_volume = v.start();
                     this.audio_changed(cx);
                 }
             }),
@@ -295,6 +314,11 @@ impl MainView {
             enumerating_devices: false,
             mic_slider,
             system_slider,
+            web_slider,
+            app_sliders: Vec::new(),
+            audio_apps: Vec::new(),
+            app_probe: Default::default(),
+            app_probe_at: None,
             history,
             displays_seen: Vec::new(),
             clipboard: None,
@@ -320,6 +344,7 @@ impl MainView {
             _subs: subs,
         };
         this.engine.set_preview_canvases(this.shown_canvases());
+        this.sync_app_sliders(cx);
         this.apply_mouse_buttons(cx);
         let rule = this.alert_rule();
         this.chat.update(cx, |c, cx| c.set_alert_rule(rule, cx));
@@ -334,9 +359,22 @@ impl MainView {
         // ventana. Lo leído llega en el siguiente tick.
         let probed = self.device_probe.lock().take();
         let (mics, default_mic) = probed.unwrap_or_else(|| (self.mics.clone(), self.default_mic.clone()));
+        if let Some(apps) = self.app_probe.lock().take() {
+            self.audio_apps = apps;
+        }
+        // La configuración puede haber cambiado entera (importar, restablecer).
+        self.sync_app_sliders(cx);
         if !self.probing.swap(true, std::sync::atomic::Ordering::AcqRel) {
             let (engine, slot, probing) = (self.engine.clone(), self.device_probe.clone(), self.probing.clone());
+            // Las aplicaciones con sonido, para el «+» del mezclador, de vez en cuando.
+            let apps = self.app_probe_at.is_none_or(|at| at.elapsed() >= APP_PROBE_EVERY).then(|| self.app_probe.clone());
+            if apps.is_some() {
+                self.app_probe_at = Some(Instant::now());
+            }
             cx.background_spawn(async move {
+                if let Some(apps) = apps {
+                    *apps.lock() = Some(crate::engine::process_audio::audio_apps());
+                }
                 // Sigue al micro elegido cuando se enchufa y vuelve al predeterminado si se desenchufa.
                 engine.check_audio_devices();
                 *slot.lock() = Some((devices::list_microphones(), devices::default_microphone()));
@@ -780,7 +818,36 @@ impl MainView {
         cx.notify();
     }
 
+    /// Un deslizador de volumen por canal de aplicación: se crean con el canal
+    /// y se sueltan con él.
+    fn sync_app_sliders(&mut self, cx: &mut Context<Self>) {
+        let apps = &self.config.audio.apps;
+        if apps.len() == self.app_sliders.len() && apps.iter().zip(&self.app_sliders).all(|(app, slider)| app.id == slider.0) {
+            return;
+        }
+        let mut old = std::mem::take(&mut self.app_sliders);
+        for (id, volume) in apps.iter().map(|app| (app.id, app.volume)).collect::<Vec<_>>() {
+            if let Some(at) = old.iter().position(|slider| slider.0 == id) {
+                self.app_sliders.push(old.swap_remove(at));
+                continue;
+            }
+            let slider = cx.new(|_| SliderState::new().min(0.).max(1.5).step(0.01).default_value(volume));
+            let changed = cx.subscribe(&slider, move |this: &mut Self, _, ev: &SliderEvent, cx| {
+                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = ev;
+                if let Some(app) = this.config.audio.apps.iter_mut().find(|app| app.id == id) {
+                    app.volume = value.start();
+                }
+                match ev {
+                    SliderEvent::Change(_) => this.audio_volume_dragging(cx),
+                    SliderEvent::Release(_) => this.audio_changed(cx),
+                }
+            });
+            self.app_sliders.push((id, slider, changed));
+        }
+    }
+
     pub fn audio_changed(&mut self, cx: &mut Context<Self>) {
+        self.sync_app_sliders(cx);
         self.engine.apply_audio(&self.config.audio);
         self.dirty = true;
         cx.notify();
@@ -1868,8 +1935,8 @@ impl Shell {
 
     /// Dónde se pintan las barras de los vúmetros.
     #[cfg(test)]
-    pub fn meter_slots(&self) -> [Option<(Bounds<Pixels>, Bounds<Pixels>)>; 6] {
-        *self.meter_slots.borrow()
+    pub fn meter_slots(&self) -> Vec<Option<(Bounds<Pixels>, Bounds<Pixels>)>> {
+        self.meter_slots.borrow().clone()
     }
 
     /// Simula un frame nuevo del preview (lo que hace el motor 30-60 veces por segundo).
@@ -1975,17 +2042,21 @@ impl Render for Shell {
                     // El nivel de los vúmetros, encima de sus pistas (ver `MeterSlots`).
                     .child({
                         let slots = self.meter_slots.clone();
-                        let db = self.meters.read(cx).db;
+                        let db = self.meters.read(cx).db.clone();
                         let audio = &main.read(cx).config.audio;
-                        let active = [
+                        // En el orden de las barras (ver `meters::FIXED_BARS`).
+                        let separate = audio.separate_channels();
+                        let mut active = vec![
                             audio.mic_enabled && !audio.mic_muted,
                             audio.system_enabled && !audio.system_muted,
                             true,
+                            separate && audio.web_enabled && !audio.web_muted,
                         ];
+                        active.extend(audio.apps.iter().map(|app| separate && !app.muted));
                         let gray = cx.theme().border;
                         canvas(
                             |_, _, _| {},
-                            move |_, _, window, _| paint_meter_levels(window, &slots.borrow(), db, active, gray),
+                            move |_, _, window, _| paint_meter_levels(window, &slots.borrow(), &db, &active, gray),
                         )
                         .absolute()
                         .top_0()
@@ -2859,7 +2930,7 @@ impl Hold {
 /// modos). Así los vúmetros (~60 Hz) no reconstruyen el panel: GPUI repinta
 /// una vista cacheada si cambia cualquiera de sus descendientes, y entonces
 /// rehace también todas las que contiene.
-type MeterSlots = Rc<std::cell::RefCell<[Option<(Bounds<Pixels>, Bounds<Pixels>)>; 6]>>;
+type MeterSlots = Rc<std::cell::RefCell<Vec<Option<(Bounds<Pixels>, Bounds<Pixels>)>>>>;
 
 /// Barra de estado: vista cacheada propia, que se repinta cada segundo (CPU,
 /// memoria, fps) sin reconstruir el resto de la ventana.
@@ -3566,7 +3637,11 @@ impl Dock {
             track.when(active, |track| track.child(Self::meter_scale(0., 0.2))).child(
                 canvas(
                     move |bounds, window, _| {
-                        slots.borrow_mut()[slot] = Some((bounds, window.content_mask().bounds));
+                        let mut slots = slots.borrow_mut();
+                        if slots.len() <= slot {
+                            slots.resize(slot + 1, None);
+                        }
+                        slots[slot] = Some((bounds, window.content_mask().bounds));
                     },
                     |_, _, _, _| {},
                 )
@@ -3623,22 +3698,31 @@ impl Dock {
         let theme = cx.theme();
         let audio = &m.config.audio;
         let meters = self.meters.read(cx);
-        let channel = |id: &'static str,
-                       name: &'static str,
+        // Las barras de los canales que van y vienen (páginas web,
+        // aplicaciones) se anotan otra vez al pintar las que sigan.
+        self.meter_slots.borrow_mut().truncate(6);
+        type Change = Rc<dyn Fn(&mut MainView)>;
+        let channel = |id: SharedString,
+                       name: SharedString,
                        source: AnyElement,
                        enabled: bool,
                        muted: bool,
                        volume: f32,
                        live: bool,
                        clipping: bool,
+                       // Por qué no suena, en vez de «sin señal».
+                       note: Option<&'static str>,
                        slot: usize,
-                       slider: &Entity<SliderState>,
+                       slider: Option<&Entity<SliderState>>,
                        icons: (Icon, Icon),
-                       toggle: fn(&mut MainView),
-                       enable: fn(&mut MainView)| {
+                       toggle: Change,
+                       enable: Change,
+                       remove: Option<Change>| {
             let db = if volume <= 0.001 { "-∞ dB".to_string() } else { format!("{:+.1} dB", 20. * volume.log10()) };
             let state = if !enabled {
                 tr("desactivado", "disabled")
+            } else if let Some(note) = note {
+                note
             } else if live {
                 ""
             } else {
@@ -3646,6 +3730,7 @@ impl Dock {
             };
             // Lo que llega recortado del dispositivo no se puede reparar aquí.
             let clipping = enabled && live && clipping;
+            let part = |suffix: &str| SharedString::from(format!("{id}-{suffix}"));
             v_flex()
                 .gap_1p5()
                 .px_3()
@@ -3655,13 +3740,14 @@ impl Dock {
                         .justify_between()
                         .child(
                             h_flex()
+                                .min_w_0()
                                 .gap_2()
-                                .child(div().text_sm().child(name))
-                                .child(div().text_xs().text_color(theme.muted_foreground).child(state))
+                                .child(div().text_sm().truncate().child(name))
+                                .child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(state))
                                 .when(clipping, |el| {
                                     el.child(
                                         div()
-                                            .id((id, 2usize))
+                                            .id(part("clip"))
                                             .text_xs()
                                             .text_color(palette::live())
                                             .child(tr("satura", "clipping"))
@@ -3680,7 +3766,7 @@ impl Dock {
                                 }),
                         )
                         .when(!enabled, |el| {
-                            el.child(Button::new((id, 1usize)).xsmall().outline().label(tr("Activar", "Enable")).on_click(on(
+                            el.child(Button::new(part("enable")).xsmall().outline().label(tr("Activar", "Enable")).on_click(on(
                                 main,
                                 move |m, _: &ClickEvent, _, cx| {
                                     enable(m);
@@ -3688,15 +3774,15 @@ impl Dock {
                                 },
                             )))
                         })
-                        .when(enabled, |el| el.child(div().text_xs().text_color(theme.muted_foreground).child(db))),
+                        .when(enabled, |el| el.child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(db))),
                 )
                 .child(source)
-                .child(self.meter(slot, enabled && !muted, cx))
+                .child(self.meter(slot, enabled && !muted && note.is_none(), cx))
                 .child(
                     h_flex()
                         .gap_2()
                         .child(
-                            Button::new(id)
+                            Button::new(id.clone())
                                 .ghost()
                                 .xsmall()
                                 .icon(if muted { icons.1 } else { icons.0 })
@@ -3707,15 +3793,33 @@ impl Dock {
                                     m.audio_changed(cx);
                                 })),
                         )
-                        .child(div().flex_1().child(Slider::new(slider).disabled(!enabled))),
+                        .child(div().flex_1().children(slider.map(|slider| Slider::new(slider).disabled(!enabled))))
+                        .children(remove.map(|remove| {
+                            Button::new(part("remove"))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Close)
+                                .tooltip(tr("Quitar del mezclador", "Remove from the mixer"))
+                                .on_click(on(main, move |m, _: &ClickEvent, _, cx| {
+                                    remove(m);
+                                    m.audio_changed(cx);
+                                }))
+                        })),
                 )
         };
-        let body = v_flex()
+        let hint = |text: &'static str| {
+            div().text_xs().text_color(theme.muted_foreground).truncate().child(text).into_any_element()
+        };
+        let divider = || div().h(px(1.)).mx_3().bg(theme.border);
+        let speaker = || (AppIcon::Volume.icon(), AppIcon::VolumeOff.icon());
+        // Con el audio del sistema activo, páginas y aplicaciones ya suenan por él.
+        let paused = (!audio.separate_channels()).then(|| tr("va en el audio del sistema", "in system audio"));
+        let mut body = v_flex()
             .size_full()
             .overflow_y_scrollbar()
             .child(channel(
-                "mute-mic",
-                tr("Micrófono", "Microphone"),
+                "mute-mic".into(),
+                tr("Micrófono", "Microphone").into(),
                 // El selector sólo existe para localizar el desplegable en los tests de clic.
                 h_flex().min_w_0().debug_selector(|| "mixer-mic-device".into()).child(self.mic_device_menu(m)).into_any_element(),
                 audio.mic_enabled,
@@ -3723,44 +3827,119 @@ impl Dock {
                 audio.mic_volume,
                 meters.mic_live,
                 meters.mic_clipping,
+                None,
                 0,
-                &m.mic_slider,
+                Some(&m.mic_slider),
                 (Icon::new(IconName::Mic), AppIcon::MicOff.icon()),
-                |m| m.config.audio.mic_muted = !m.config.audio.mic_muted,
-                |m| m.config.audio.mic_enabled = true,
+                Rc::new(|m| m.config.audio.mic_muted = !m.config.audio.mic_muted),
+                Rc::new(|m| m.config.audio.mic_enabled = true),
+                None,
             ))
-            .child(div().h(px(1.)).mx_3().bg(theme.border))
+            .child(divider())
             .child(channel(
-                "mute-system",
-                tr("Audio del sistema", "System audio"),
+                "mute-system".into(),
+                tr("Audio del sistema", "System audio").into(),
                 // No hay dispositivo que elegir: se captura la mezcla de todo el PC.
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .truncate()
-                    .child(tr("Todo lo que suena en el PC", "Everything playing on the PC"))
-                    .into_any_element(),
+                hint(tr("Todo lo que suena en el PC", "Everything playing on the PC")),
                 audio.system_enabled,
                 audio.system_muted,
                 audio.system_volume,
                 meters.system_live,
                 false,
+                None,
                 2,
-                &m.system_slider,
-                (AppIcon::Volume.icon(), AppIcon::VolumeOff.icon()),
-                |m| m.config.audio.system_muted = !m.config.audio.system_muted,
-                |m| m.config.audio.system_enabled = true,
-            ))
-            .child(div().h(px(1.)).mx_3().bg(theme.border))
-            .child(
-                v_flex()
-                    .gap_1p5()
-                    .px_3()
-                    .py_2()
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(tr("Salida (máster)", "Output (master)")))
-                    .child(self.meter(4, true, cx)),
-            );
-        panel("Mezclador de audio", "Audio mixer", div(), body, cx)
+                Some(&m.system_slider),
+                speaker(),
+                Rc::new(|m| m.config.audio.system_muted = !m.config.audio.system_muted),
+                Rc::new(|m| m.config.audio.system_enabled = true),
+                None,
+            ));
+        // El canal de las páginas sólo aparece si hay alguna fuente de navegador.
+        if m.config.scenes.iter().flat_map(|scene| &scene.sources).any(|source| matches!(source.kind, SourceKind::Browser(_))) {
+            body = body.child(divider()).child(channel(
+                "mute-web".into(),
+                tr("Páginas web", "Web pages").into(),
+                hint(tr("El sonido de las fuentes de navegador", "Sound from the browser sources")),
+                audio.web_enabled,
+                audio.web_muted,
+                audio.web_volume,
+                meters.web_live,
+                false,
+                paused,
+                meters::WEB_BAR,
+                Some(&m.web_slider),
+                speaker(),
+                Rc::new(|m| m.config.audio.web_muted = !m.config.audio.web_muted),
+                Rc::new(|m| m.config.audio.web_enabled = true),
+                None,
+            ));
+        }
+        for (ix, app) in audio.apps.iter().enumerate() {
+            let id = app.id;
+            let level = meters.apps.iter().find(|level| level.0 == id);
+            let closed = level.is_some_and(|level| !level.2).then(|| tr("no está abierta", "not running"));
+            body = body.child(divider()).child(channel(
+                format!("mute-app-{id}").into(),
+                app.app.clone().into(),
+                hint(tr("Solo el sonido de esta aplicación", "Only this app's sound")),
+                true,
+                app.muted,
+                app.volume,
+                level.is_some_and(|level| level.1),
+                false,
+                paused.or(closed),
+                meters::FIXED_BARS + 2 * ix,
+                m.app_sliders.iter().find(|slider| slider.0 == id).map(|slider| &slider.1),
+                speaker(),
+                Rc::new(move |m| {
+                    if let Some(app) = m.config.audio.apps.iter_mut().find(|app| app.id == id) {
+                        app.muted = !app.muted;
+                    }
+                }),
+                Rc::new(|_| {}),
+                Some(Rc::new(move |m| m.config.audio.apps.retain(|app| app.id != id))),
+            ));
+        }
+        let body = body.child(divider()).child(
+            v_flex()
+                .gap_1p5()
+                .px_3()
+                .py_2()
+                .child(div().text_xs().text_color(theme.muted_foreground).child(tr("Salida (máster)", "Output (master)")))
+                .child(self.meter(4, true, cx)),
+        );
+        let weak = main.downgrade();
+        let add = Button::new("mixer-add-app")
+            .ghost()
+            .xsmall()
+            .icon(IconName::Plus)
+            .tooltip(tr("Añadir el sonido de una aplicación", "Add the sound of one app"))
+            .dropdown_menu(move |mut menu, _, cx| {
+                // La lista se refresca en segundo plano (ver `MainView::tick`).
+                let (apps, added) = weak
+                    .read_with(cx, |m, _| (m.audio_apps.clone(), m.config.audio.apps.clone()))
+                    .unwrap_or_default();
+                if apps.is_empty() {
+                    return menu.item(PopupMenuItem::new(tr("No hay aplicaciones abiertas", "No apps are running")));
+                }
+                for app in apps {
+                    let weak = weak.clone();
+                    let checked = added.iter().any(|known| known.app.eq_ignore_ascii_case(&app));
+                    menu = menu.item(PopupMenuItem::new(app.clone()).checked(checked).on_click(move |_, _, cx| {
+                        weak.update(cx, |m, cx| {
+                            if checked {
+                                m.config.audio.apps.retain(|known| !known.app.eq_ignore_ascii_case(&app));
+                            } else {
+                                m.config.audio.add_app(&app);
+                            }
+                            m.audio_changed(cx);
+                        })
+                        .ok();
+                    }));
+                }
+                menu
+            });
+        panel("Mezclador de audio", "Audio mixer", add, body, cx)
     }
 
     fn destination_row(&self, ix: usize, dest: &Destination, m: &MainView, cx: &App) -> Stateful<Div> {
@@ -4347,7 +4526,7 @@ impl Render for Dock {
 /// Pinta el nivel de cada vúmetro sobre su pista (ver `MeterSlots`), igual que
 /// lo haría el panel: la escala de color hasta el nivel si el canal está
 /// activo y una barra gris si no. `active`: micro, sistema y máster.
-fn paint_meter_levels(window: &mut Window, slots: &[Option<(Bounds<Pixels>, Bounds<Pixels>)>; 6], db: [f32; 6], active: [bool; 3], gray: Hsla) {
+fn paint_meter_levels(window: &mut Window, slots: &[Option<(Bounds<Pixels>, Bounds<Pixels>)>], db: &[f32], active: &[bool], gray: Hsla) {
     // `rounded_full`: radio de la mitad del lado menor.
     let quad = |bounds: Bounds<Pixels>, background: Background, left: bool, right: bool| {
         let r = bounds.size.width.min(bounds.size.height) / 2.;
@@ -4356,19 +4535,21 @@ fn paint_meter_levels(window: &mut Window, slots: &[Option<(Bounds<Pixels>, Boun
     };
     for (ix, slot) in slots.iter().enumerate() {
         let Some((track, visible)) = *slot else { continue };
+        // Un canal recién añadido aún no tiene nivel: vacío hasta la siguiente lectura.
+        let level = db.get(ix).copied().unwrap_or(meters::FLOOR_DB);
         let width = f32::from(track.size.width);
         // La pista recorta su contenido (`overflow_hidden`), igual que la zona visible del panel.
         let mask = ContentMask { bounds: track.intersect(&visible) };
         window.with_content_mask(Some(mask), |window| {
-            if !active[ix / 2] {
-                let w = width * meters::fraction(db[ix]);
+            if !active.get(ix / 2).copied().unwrap_or(false) {
+                let w = width * meters::fraction(level);
                 if w > 0. {
                     let bounds = Bounds { origin: track.origin, size: size(px(w), track.size.height) };
                     window.paint_quad(quad(bounds, gray.into(), true, true));
                 }
                 return;
             }
-            let segments = meters::segments(db[ix]);
+            let segments = meters::segments(level);
             let last = segments.len().saturating_sub(1);
             let mut x = track.origin.x;
             for (i, (fraction, from, to)) in segments.into_iter().enumerate() {
@@ -4385,6 +4566,9 @@ fn paint_meter_levels(window: &mut Window, slots: &[Option<(Bounds<Pixels>, Boun
         });
     }
 }
+
+/// Cada cuánto se vuelve a leer qué aplicaciones se pueden añadir al mezclador.
+const APP_PROBE_EVERY: Duration = Duration::from_secs(3);
 
 /// Datos de dispositivos para los diálogos de «Añadir fuente».
 pub struct Devices {

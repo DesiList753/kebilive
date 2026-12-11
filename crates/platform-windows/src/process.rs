@@ -1,8 +1,11 @@
 //! Información y ajustes del proceso: CPU, memoria, prioridad de hilos,
 //! datos del sistema y bloqueo de la suspensión.
 
-use windows::Win32::Foundation::FILETIME;
+use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::Power::{
     ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, EXECUTION_STATE, GetSystemPowerStatus, SYSTEM_POWER_STATUS,
     SetThreadExecutionState,
@@ -36,6 +39,76 @@ pub fn spawn_detached(name: &str, work: impl FnOnce() + Send + 'static) {
         log::error!("No se pudo crear el hilo {name}: {e}; se ejecuta en el actual");
         run(slot);
     }
+}
+
+/// Un proceso en marcha.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub pid: u32,
+    /// El proceso que lo lanzó (puede haber terminado ya).
+    pub parent: u32,
+    /// Nombre del ejecutable, sin ruta ni extensión.
+    pub name: String,
+}
+
+/// Los procesos del sistema.
+pub fn running() -> Vec<Running> {
+    let mut list = Vec::new();
+    // SAFETY: la instantánea se cierra al acabar y `entry` lleva su tamaño.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return list };
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            let file = crate::capture::utf16_until_nul(&entry.szExeFile);
+            let name = match file.len().checked_sub(4) {
+                Some(cut) if file.is_char_boundary(cut) && file[cut..].eq_ignore_ascii_case(".exe") => file[..cut].to_string(),
+                _ => file,
+            };
+            list.push(Running { pid: entry.th32ProcessID, parent: entry.th32ParentProcessID, name });
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    list
+}
+
+/// El identificador de este proceso.
+pub fn current_id() -> u32 {
+    std::process::id()
+}
+
+/// De los procesos llamados `name` (sin extensión, sin distinguir mayúsculas),
+/// los que no lanzó otro con el mismo nombre: un navegador o un reproductor son
+/// decenas de procesos, y su sonido sale de un hijo del primero.
+pub fn roots_named(processes: &[Running], name: &str) -> Vec<u32> {
+    let same = |p: &&Running| p.name.eq_ignore_ascii_case(name);
+    processes
+        .iter()
+        .filter(same)
+        .filter(|p| !processes.iter().filter(same).any(|other| other.pid == p.parent && other.pid != p.pid))
+        .map(|p| p.pid)
+        .collect()
+}
+
+/// Nombre del ejecutable del navegador de WebView2.
+pub const WEBVIEW_BROWSER: &str = "msedgewebview2";
+
+/// Los procesos con los que se captura el sonido de la aplicación `name`: sus
+/// raíces (ver `roots_named`) y los navegadores WebView2 que haya lanzado, cuyo
+/// sonido no llega con el de quien los lanza.
+pub fn sound_roots(processes: &[Running], name: &str) -> Vec<u32> {
+    let mut roots = roots_named(processes, name);
+    if name.eq_ignore_ascii_case(WEBVIEW_BROWSER) {
+        return roots;
+    }
+    let hosted = processes.iter().filter(|p| {
+        p.name.eq_ignore_ascii_case(WEBVIEW_BROWSER)
+            && processes.iter().any(|host| host.pid == p.parent && host.name.eq_ignore_ascii_case(name))
+    });
+    let hosted: Vec<u32> = hosted.map(|p| p.pid).filter(|pid| !roots.contains(pid)).collect();
+    roots.extend(hosted);
+    roots
 }
 
 fn filetime_secs(time: FILETIME) -> f64 {
@@ -222,6 +295,36 @@ fn set_execution_state(state: EXECUTION_STATE) {
 /// Abre una dirección (`https:`, `ms-settings:`…) con la aplicación asociada.
 pub fn open_url(url: &str) -> bool {
     std::process::Command::new("explorer.exe").arg(url).spawn().is_ok()
+}
+
+#[cfg(test)]
+mod process_list_tests {
+    use super::*;
+
+    #[test]
+    fn lists_this_process_and_finds_the_roots_of_an_app() {
+        let all = running();
+        let me = all.iter().find(|p| p.pid == current_id()).expect("este proceso está en la lista");
+        assert!(!me.name.is_empty() && !me.name.to_ascii_lowercase().ends_with(".exe"), "{}", me.name);
+
+        let p = |pid, parent, name: &str| Running { pid, parent, name: name.into() };
+        // Un navegador: el primero lanza a los demás; otro arranque aparte es otra raíz.
+        let list = [
+            p(10, 1, "explorer"),
+            p(20, 10, "chrome"),
+            p(21, 20, "chrome"),
+            p(22, 21, "Chrome"),
+            p(30, 10, "chrome"),
+            p(40, 20, "juego"),
+        ];
+        assert_eq!(roots_named(&list, "CHROME"), vec![20, 30]);
+        assert_eq!(roots_named(&list, "juego"), vec![40]);
+        assert!(roots_named(&list, "spotify").is_empty());
+        // Una aplicación con páginas en WebView2: su navegador se captura aparte.
+        let list = [p(50, 10, "Notas"), p(51, 50, "msedgewebview2"), p(52, 51, "msedgewebview2"), p(60, 10, "msedgewebview2")];
+        assert_eq!(sound_roots(&list, "notas"), vec![50, 51]);
+        assert_eq!(sound_roots(&list, "msedgewebview2"), vec![51, 60]);
+    }
 }
 
 #[cfg(test)]

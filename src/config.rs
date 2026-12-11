@@ -567,6 +567,56 @@ pub struct AudioSettings {
     pub system_enabled: bool,
     pub system_volume: f32,
     pub system_muted: bool,
+    /// El sonido de las fuentes de navegador como canal propio. Con el audio
+    /// del sistema activo ya va en él y este canal no captura.
+    pub web_enabled: bool,
+    pub web_volume: f32,
+    pub web_muted: bool,
+    /// Aplicaciones cuyo sonido es un canal más (también en pausa con el audio
+    /// del sistema activo, que ya las incluye).
+    pub apps: Vec<AppAudio>,
+}
+
+/// El sonido de una aplicación como canal del mezclador.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppAudio {
+    pub id: u64,
+    /// Nombre del ejecutable, sin ruta ni extensión («Spotify», «chrome»).
+    pub app: String,
+    pub volume: f32,
+    pub muted: bool,
+}
+
+impl Default for AppAudio {
+    fn default() -> Self {
+        Self { id: 0, app: String::new(), volume: 1.0, muted: false }
+    }
+}
+
+impl AppAudio {
+    pub fn new(app: &str) -> Self {
+        Self { id: new_id(), app: app.to_string(), ..Self::default() }
+    }
+}
+
+impl AudioSettings {
+    /// ¿Capturan las aplicaciones y las páginas web por su cuenta? No con el
+    /// audio del sistema activo: ya suenan por él y entrarían dos veces.
+    pub fn separate_channels(&self) -> bool {
+        !self.system_enabled
+    }
+
+    /// Añade el canal de `app` si no está ya. Devuelve su id.
+    pub fn add_app(&mut self, app: &str) -> u64 {
+        if let Some(found) = self.apps.iter().find(|a| a.app.eq_ignore_ascii_case(app)) {
+            return found.id;
+        }
+        let added = AppAudio::new(app);
+        let id = added.id;
+        self.apps.push(added);
+        id
+    }
 }
 
 impl Default for AudioSettings {
@@ -582,6 +632,10 @@ impl Default for AudioSettings {
             system_enabled: false,
             system_volume: 1.0,
             system_muted: false,
+            web_enabled: true,
+            web_volume: 1.0,
+            web_muted: false,
+            apps: Vec::new(),
         }
     }
 }
@@ -2560,8 +2614,27 @@ mod canvas_tests {
         assert_eq!(config.transition, TransitionSettings::default());
         assert!(!config.vertical.enabled && config.output.dynamic_bitrate);
         assert!(config.check_updates, "se buscan versiones nuevas por defecto");
+        assert!(config.audio.web_enabled && config.audio.apps.is_empty(), "las páginas suenan; ninguna aplicación aparte");
         assert_eq!(config.last_version, "0.4.0", "un perfil de antes viene de la 0.4.0 o de una anterior");
         assert_eq!(Config::default().last_version, env!("CARGO_PKG_VERSION"), "uno nuevo, de esta");
+    }
+
+    #[test]
+    fn app_audio_channels_are_added_once_and_pause_with_system_audio() {
+        let mut audio = AudioSettings::default();
+        assert!(audio.separate_channels(), "sin el audio del sistema, cada canal captura por su cuenta");
+        let spotify = audio.add_app("Spotify");
+        assert_eq!(audio.add_app("spotify"), spotify, "la misma aplicación no se añade dos veces");
+        assert_ne!(audio.add_app("chrome"), spotify);
+        assert_eq!(audio.apps.iter().map(|a| (a.app.as_str(), a.volume, a.muted)).collect::<Vec<_>>(), [
+            ("Spotify", 1.0, false),
+            ("chrome", 1.0, false),
+        ]);
+        audio.system_enabled = true;
+        assert!(!audio.separate_channels(), "con el audio del sistema ya suenan por él");
+        // Un canal guardado sin volumen (o de una versión futura con más campos) se lee igual.
+        let loaded: AudioSettings = serde_json::from_str(r#"{"apps":[{"id":7,"app":"vlc","extra":1}]}"#).unwrap();
+        assert_eq!(loaded.apps, [AppAudio { id: 7, app: "vlc".into(), volume: 1.0, muted: false }]);
     }
 
     #[test]

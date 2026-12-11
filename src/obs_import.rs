@@ -239,6 +239,18 @@ fn locate(dir: &Path) -> Result<(PathBuf, PathBuf)> {
 
 // ---------- Utilidades ----------
 
+/// El ejecutable (sin extensión) de una ventana guardada por OBS como
+/// «título:clase:ejecutable», con los dos puntos de cada parte escritos «#3A».
+fn obs_window_app(window: &str) -> Option<String> {
+    let file = window.rsplit(':').next()?.replace("#3A", ":").replace("#22", "#");
+    let file = file.trim();
+    let stem = match file.len().checked_sub(4) {
+        Some(cut) if file.is_char_boundary(cut) && file[cut..].eq_ignore_ascii_case(".exe") => &file[..cut],
+        _ => file,
+    };
+    (!stem.is_empty()).then(|| stem.to_string())
+}
+
 fn f32_of(v: &Value) -> Option<f32> {
     v.as_f64().map(|n| n as f32)
 }
@@ -530,6 +542,8 @@ enum Mapped {
     Countdown { countdown: Countdown, page: (f32, f32) },
     Mic,
     SystemAudio,
+    /// Audio de una aplicación: el nombre de su ejecutable, sin extensión.
+    AppAudio(String),
     Unsupported(String),
 }
 
@@ -830,7 +844,11 @@ impl Importer<'_> {
         match id {
             "coreaudio_input_capture" | "wasapi_input_capture" => Mapped::Mic,
             "coreaudio_output_capture" | "sck_audio_capture" | "wasapi_output_capture" => Mapped::SystemAudio,
-            "wasapi_process_output_capture" => unsupported("audio de una sola aplicación"),
+            // OBS guarda la ventana elegida como «título:clase:ejecutable».
+            "wasapi_process_output_capture" => match s["window"].as_str().and_then(obs_window_app) {
+                Some(app) => Mapped::AppAudio(app),
+                None => unsupported("audio de una aplicación sin elegir"),
+            },
             // OBS para Windows: la pantalla va por la ruta de su monitor («DUMMY» si no se eligió).
             "monitor_capture" => {
                 let saved = s["monitor_id"].as_str().filter(|id| *id != "DUMMY");
@@ -1045,6 +1063,7 @@ impl Importer<'_> {
         let mut unsupported: Vec<String> = Vec::new();
         let mut mic: Option<(&Value, usize)> = None;
         let mut system: Option<&Value> = None;
+        let mut apps: Vec<(String, &Value)> = Vec::new();
 
         for obs_scene in obs_scenes {
             let scene_name = obs_scene["name"].as_str().unwrap_or("Escena");
@@ -1081,6 +1100,12 @@ impl Importer<'_> {
                     }
                     Mapped::SystemAudio => {
                         system.get_or_insert(source);
+                        continue;
+                    }
+                    Mapped::AppAudio(app) => {
+                        if !apps.iter().any(|(known, _)| known.eq_ignore_ascii_case(&app)) {
+                            apps.push((app, source));
+                        }
                         continue;
                     }
                     Mapped::Unsupported(what) => {
@@ -1180,6 +1205,24 @@ impl Importer<'_> {
             audio.system_enabled = source["enabled"].as_bool().unwrap_or(true);
             audio.system_volume = f32_of(&source["volume"]).unwrap_or(1.0).clamp(0.0, 1.5);
             audio.system_muted = source["muted"].as_bool().unwrap_or(false);
+        }
+        for (app, source) in &apps {
+            let id = config.audio.add_app(app);
+            if let Some(channel) = config.audio.apps.iter_mut().find(|a| a.id == id) {
+                channel.volume = f32_of(&source["volume"]).unwrap_or(1.0).clamp(0.0, 1.5);
+                channel.muted = source["muted"].as_bool().unwrap_or(false);
+            }
+        }
+        if !apps.is_empty() {
+            let names: Vec<&str> = apps.iter().map(|(app, _)| app.as_str()).collect();
+            self.note(if config.audio.system_enabled {
+                format!(
+                    "El audio de {} se importa como canal del mezclador; con el audio del sistema activo ya va incluido en él",
+                    names.join(", ")
+                )
+            } else {
+                format!("El audio de {} se importa como canal del mezclador (suena en todas las escenas)", names.join(", "))
+            });
         }
 
         for what in unsupported {
@@ -1669,7 +1712,12 @@ mod tests {
                 {"name": "Rótulo", "uuid": "u-text", "id": "text_gdiplus_v3", "settings": {
                     "text": "Hola", "font": {"face": "Arial", "size": 64}, "color": 255, "opacity": 50,
                     "extents": true, "extents_cx": 400, "extents_cy": 100}},
+                {"name": "Música", "uuid": "u-music", "id": "wasapi_process_output_capture", "volume": 0.5, "muted": true,
+                    "settings": {"window": "Spotify Premium:Chrome_WidgetWin_1:Spotify.exe"}},
+                {"name": "Sin elegir", "uuid": "u-noapp", "id": "wasapi_process_output_capture", "settings": {}},
                 {"name": "Escena", "uuid": "s-1", "id": "scene", "settings": {"items": [
+                    item("Música", "u-music", serde_json::json!({})),
+                    item("Sin elegir", "u-noapp", serde_json::json!({})),
                     item("Pantalla", "u-screen", boxed),
                     item("Juego", "u-game", serde_json::json!({})),
                     item("Cualquiera", "u-any", serde_json::json!({})),
@@ -1702,6 +1750,14 @@ mod tests {
         // Los canales de audio globales, con los dispositivos de WASAPI.
         assert_eq!((c.audio.mic_device.as_deref(), c.audio.mic_volume), (Some("mic-usb"), 0.8));
         assert!(c.audio.system_enabled);
+        // El audio de una aplicación, como canal del mezclador con su volumen.
+        let apps: Vec<_> = c.audio.apps.iter().map(|a| (a.app.as_str(), a.volume, a.muted)).collect();
+        assert_eq!(apps, [("Spotify", 0.5, true)]);
+        assert!(notes.contains("El audio de Spotify") && notes.contains("ya va incluido"), "{notes}");
+        assert!(notes.contains("«Sin elegir» (audio de una aplicación sin elegir)"), "{notes}");
+        assert_eq!(obs_window_app("Documento#3A notas:Notepad:editor.EXE").as_deref(), Some("editor"));
+        assert_eq!(obs_window_app("Juego:Unity:juego").as_deref(), Some("juego"));
+        assert_eq!(obs_window_app("Título:Clase:"), None);
 
         let sources = &c.scenes[0].sources;
         let names: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();

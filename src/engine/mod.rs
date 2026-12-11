@@ -20,6 +20,8 @@ pub mod compositor;
 pub mod devices;
 #[path = "windows/media.rs"]
 pub mod media;
+#[path = "windows/process_audio.rs"]
+pub mod process_audio;
 #[path = "windows/segment.rs"]
 pub mod segment;
 #[path = "windows/spout.rs"]

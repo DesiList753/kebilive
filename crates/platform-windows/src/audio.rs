@@ -1,5 +1,6 @@
-//! Captura de audio con WASAPI: micrófonos y lo que suena por los altavoces
-//! (el dispositivo de salida predeterminado, en bucle).
+//! Captura de audio con WASAPI: micrófonos, lo que suena por los altavoces
+//! (el dispositivo de salida predeterminado, en bucle) y lo que suena un
+//! proceso con los que ha lanzado (Windows 10 2004 o posterior).
 //!
 //! Cada captura vive en su hilo y entrega float32 intercalado. Se pide a
 //! Windows estéreo a 48 kHz (lo convierte él); si el dispositivo no lo admite,
@@ -11,11 +12,15 @@ use std::sync::mpsc::sync_channel;
 use std::thread::JoinHandle;
 use std::time::Duration;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::{BLOB, CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
-use windows::core::{GUID, PCWSTR, PWSTR};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows::Win32::System::Variant::VT_BLOB;
+use windows::core::{GUID, HRESULT, Interface, PCWSTR, PWSTR, Ref, implement};
 
 /// Subformato «float IEEE» de `WAVEFORMATEXTENSIBLE`.
 const SUBTYPE_IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
@@ -37,6 +42,9 @@ pub enum Source {
     Microphone(Option<String>),
     /// Lo que suena por el dispositivo de salida predeterminado.
     Loopback,
+    /// Lo que suenan el proceso con este identificador y los que ha lanzado,
+    /// salga por el dispositivo que salga.
+    Process(u32),
 }
 
 /// Un bloque de audio capturado.
@@ -108,6 +116,86 @@ pub fn default_render_endpoint() -> Option<Endpoint> {
     default_endpoint(eRender)
 }
 
+/// Identificadores de los procesos que tienen abierta una salida de sonido en
+/// algún dispositivo (suenen ahora o no), sin repetir y sin este proceso.
+pub fn processes_with_sound() -> Vec<u32> {
+    let mut found = Vec::new();
+    // SAFETY: interfaces COM válidas durante el bloque.
+    unsafe {
+        let Ok(devices) = enumerator().and_then(|e| e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)) else {
+            return found;
+        };
+        for i in 0..devices.GetCount().unwrap_or(0) {
+            let sessions = devices
+                .Item(i)
+                .and_then(|device| device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None))
+                .and_then(|manager| manager.GetSessionEnumerator());
+            let Ok(sessions) = sessions else { continue };
+            for j in 0..sessions.GetCount().unwrap_or(0) {
+                let process = sessions
+                    .GetSession(j)
+                    .and_then(|session| session.cast::<IAudioSessionControl2>())
+                    .and_then(|session| session.GetProcessId());
+                // El de los sonidos del sistema no es de ningún proceso (0).
+                if let Ok(process) = process
+                    && process != 0
+                    && process != std::process::id()
+                    && !found.contains(&process)
+                {
+                    found.push(process);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Avisa de que terminó la activación asíncrona de un cliente de audio.
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Activated(std::sync::mpsc::SyncSender<()>);
+
+impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
+    fn ActivateCompleted(&self, _: Ref<IActivateAudioInterfaceAsyncOperation>) -> windows::core::Result<()> {
+        let _ = self.0.try_send(());
+        Ok(())
+    }
+}
+
+/// El cliente de audio del dispositivo virtual que entrega lo que suenan
+/// `process` y sus hijos. Falla en un Windows anterior al 10 2004.
+unsafe fn process_client(process: u32) -> windows::core::Result<IAudioClient> {
+    crate::mf::startup();
+    let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+        ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+        Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                TargetProcessId: process,
+                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+            },
+        },
+    };
+    let (done, wait) = sync_channel(1);
+    let handler: IActivateAudioInterfaceCompletionHandler = Activated(done).into();
+    // SAFETY: el `PROPVARIANT` apunta a `params`, que vive hasta que termina la
+    // activación. No se suelta: al hacerlo liberaría `params` como memoria de COM.
+    unsafe {
+        let mut variant = std::mem::ManuallyDrop::new(PROPVARIANT::default());
+        let inner = &mut *variant.Anonymous.Anonymous;
+        inner.vt = VT_BLOB;
+        inner.Anonymous.blob =
+            BLOB { cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32, pBlobData: (&raw mut params).cast() };
+        let operation =
+            ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*variant), &handler)?;
+        if wait.recv_timeout(Duration::from_secs(5)).is_err() {
+            return Err(windows::core::Error::empty());
+        }
+        let (mut result, mut client) = (HRESULT(0), None);
+        operation.GetActivateResult(&mut result, &mut client)?;
+        result.ok()?;
+        client.ok_or_else(windows::core::Error::empty)?.cast()
+    }
+}
+
 /// Captura en marcha; al soltarla se detiene.
 pub struct AudioCapture {
     stop: Arc<AtomicBool>,
@@ -177,6 +265,17 @@ struct Session {
     endpoint: Endpoint,
     channels: usize,
     rate: u32,
+    /// Con el audio de un proceso, Windows avisa aquí de cada paquete.
+    event: Option<HANDLE>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(event) = self.event.take() {
+            // SAFETY: el evento es de esta sesión y nadie más lo usa ya.
+            let _ = unsafe { CloseHandle(event) };
+        }
+    }
 }
 
 /// Tiempo del contador de alto rendimiento, en unidades de 100 ns (como WASAPI).
@@ -195,8 +294,12 @@ impl Session {
         // SAFETY: interfaces COM de este hilo; los formatos apuntan a memoria
         // local o a la que devuelve `GetMixFormat`, que se libera al acabar.
         unsafe {
+            if let Source::Process(process) = source {
+                return Self::open_process(*process);
+            }
             let enumerator = enumerator()?;
             let device = match source {
+                Source::Process(_) => unreachable!("se abre arriba"),
                 Source::Loopback => enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?,
                 Source::Microphone(None) => enumerator.GetDefaultAudioEndpoint(eCapture, eConsole)?,
                 Source::Microphone(Some(id)) => {
@@ -243,7 +346,48 @@ impl Session {
                 (channels, rate) = (usize::from(format.nChannels), format.nSamplesPerSec);
             }
             let capture: IAudioCaptureClient = client.GetService()?;
-            Ok(Self { client, capture, endpoint, channels, rate })
+            Ok(Self { client, capture, endpoint, channels, rate, event: None })
+        }
+    }
+
+    unsafe fn open_process(process: u32) -> windows::core::Result<Self> {
+        // Este cliente no tiene formato de mezcla: se le pide estéreo float a
+        // 48 kHz y Windows convierte. Sólo funciona avisando por evento.
+        let wanted = WAVEFORMATEX {
+            wFormatTag: WAVE_FORMAT_IEEE_FLOAT as u16,
+            nChannels: 2,
+            nSamplesPerSec: 48_000,
+            nAvgBytesPerSec: 48_000 * 8,
+            nBlockAlign: 8,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
+        let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+        let convert = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        // SAFETY: interfaces COM de este hilo; `wanted` vive durante las llamadas
+        // y el evento se cierra con la sesión.
+        unsafe {
+            let mut client = process_client(process)?;
+            if client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags | convert, 2_000_000, 0, &wanted, None).is_err() {
+                client = process_client(process)?;
+                client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, &wanted, None)?;
+            }
+            let event = CreateEventW(None, false, false, None)?;
+            let endpoint = Endpoint { id: format!("process:{process}"), name: format!("proceso {process}") };
+            let mut session = Self {
+                capture: client.GetService()?,
+                client,
+                endpoint,
+                channels: 2,
+                rate: 48_000,
+                event: Some(event),
+            };
+            if let Err(e) = session.client.SetEventHandle(event) {
+                session.event = None;
+                let _ = CloseHandle(event);
+                return Err(e);
+            }
+            Ok(session)
         }
     }
 
@@ -254,7 +398,13 @@ impl Session {
         unsafe {
             self.client.Start()?;
             while !stop.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(10));
+                match self.event {
+                    // Sin sonido no hay avisos: se despierta igual para ver si hay que parar.
+                    Some(event) => {
+                        WaitForSingleObject(event, 50);
+                    }
+                    None => std::thread::sleep(Duration::from_millis(10)),
+                }
                 while self.capture.GetNextPacketSize()? > 0 {
                     let mut data = std::ptr::null_mut();
                     let (mut frames, mut flags, mut captured_at) = (0u32, 0u32, 0u64);
@@ -326,5 +476,75 @@ mod tests {
         drop(capture);
         // Si no suena nada, el bucle no entrega bloques: basta con que no falle.
         eprintln!("{}: {} frames en 300 ms", output.name, frames.load(Ordering::Relaxed));
+    }
+
+    /// Hace sonar un tono flojo desde este proceso durante un segundo.
+    unsafe fn play_tone() -> windows::core::Result<IAudioClient> {
+        // SAFETY: interfaces COM de este hilo; el búfer de `GetBuffer` mide
+        // `frames * canales` muestras float y se suelta enseguida.
+        unsafe {
+            let device = enumerator()?.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            let mix = client.GetMixFormat()?;
+            let format = *mix;
+            let result = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 10_000_000, 0, mix, None);
+            CoTaskMemFree(Some(mix.cast()));
+            result?;
+            if format.wBitsPerSample != 32 {
+                return Err(windows::core::Error::empty());
+            }
+            let render: IAudioRenderClient = client.GetService()?;
+            let frames = client.GetBufferSize()?;
+            let channels = usize::from(format.nChannels);
+            let data = render.GetBuffer(frames)?;
+            let samples = std::slice::from_raw_parts_mut(data.cast::<f32>(), frames as usize * channels);
+            for (i, frame) in samples.chunks_mut(channels).enumerate() {
+                let t = i as f32 / format.nSamplesPerSec as f32;
+                frame.fill(0.05 * (t * 440.0 * std::f32::consts::TAU).sin());
+            }
+            render.ReleaseBuffer(frames, 0)?;
+            client.Start()?;
+            Ok(client)
+        }
+    }
+
+    #[test]
+    fn captures_only_what_one_process_plays() {
+        if default_render_endpoint().is_none() {
+            return;
+        }
+        let peak = Arc::new(AtomicUsize::new(0));
+        let loudest = peak.clone();
+        // Frames recibidos y lo más tarde (en ms) que llegó un paquete.
+        let (frames, latest) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (seen, late) = (frames.clone(), latest.clone());
+        let Some(capture) = AudioCapture::start(Source::Process(std::process::id()), move |block| {
+            assert_eq!((block.channels, block.rate), (2, 48_000));
+            let top = block.samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            loudest.fetch_max((top * 1_000_000.0) as usize, Ordering::Relaxed);
+            seen.fetch_add(block.samples.len() / block.channels, Ordering::Relaxed);
+            late.fetch_max((-block.offset_ns).max(0) as usize / 1_000_000, Ordering::Relaxed);
+        }) else {
+            // Un Windows anterior al 10 2004 no lo ofrece.
+            eprintln!("sin captura de audio por proceso en este Windows");
+            return;
+        };
+        assert_eq!(capture.endpoint().id, format!("process:{}", std::process::id()));
+        // SAFETY: el tono se crea y se suelta en este hilo.
+        let Ok(tone) = (unsafe { play_tone() }) else { return };
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(capture.is_running());
+        drop(capture);
+        drop(tone);
+        let peak = peak.load(Ordering::Relaxed) as f32 / 1_000_000.0;
+        let (frames, latest) = (frames.load(Ordering::Relaxed), latest.load(Ordering::Relaxed));
+        eprintln!("tono propio capturado con pico {peak}: {frames} frames en 700 ms, hasta {latest} ms tarde");
+        assert!((0.02..0.2).contains(&peak), "el tono de este proceso llegó con pico {peak}");
+        // Llega seguido (también el silencio de antes del tono) y con su hora:
+        // un paquete sin ella caería en el tope de 500 ms.
+        assert!(frames > 24_000, "sólo llegaron {frames} frames");
+        assert!(latest < 200, "los paquetes llegan {latest} ms tarde");
+        // Este proceso tiene ahora (o tuvo) una salida abierta, pero no se lista a sí mismo.
+        assert!(!processes_with_sound().contains(&std::process::id()));
     }
 }

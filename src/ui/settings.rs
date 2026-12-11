@@ -1429,18 +1429,32 @@ impl SettingsView {
             ))
             .child(group(
                 tr("Sonido del PC", "PC sound"),
-                [row(
-                    tr("Audio del sistema", "System audio"),
-                    Some(tr(
-                        "Captura lo que suena por la salida de audio predeterminada del PC, también las fuentes de navegador (como las alertas).",
-                        "Captures what plays through the PC's default audio output, browser sources (like alerts) included.",
-                    )),
-                    Switch::new("system-enabled").checked(audio.system_enabled).on_change(on(main, |m, on: &bool, _, cx| {
-                        m.config.audio.system_enabled = *on;
-                        m.audio_changed(cx);
-                    })),
-                    cx,
-                )],
+                [
+                    row(
+                        tr("Audio del sistema", "System audio"),
+                        Some(tr(
+                            "Captura todo lo que suena por la salida de audio predeterminada del PC, también las fuentes de navegador y las aplicaciones. Para emitir solo algunas aplicaciones, déjalo apagado y añádelas con el botón + del mezclador.",
+                            "Captures everything playing through the PC's default audio output, browser sources and apps included. To stream only some apps, leave it off and add them with the + button of the mixer.",
+                        )),
+                        Switch::new("system-enabled").checked(audio.system_enabled).on_change(on(main, |m, on: &bool, _, cx| {
+                            m.config.audio.system_enabled = *on;
+                            m.audio_changed(cx);
+                        })),
+                        cx,
+                    ),
+                    row(
+                        tr("Audio de las páginas web", "Web page audio"),
+                        Some(tr(
+                            "El sonido de las fuentes de navegador (alertas, vídeos) entra en la emisión como un canal más del mezclador, sin activar el audio del sistema. Con el audio del sistema activo ya va en él.",
+                            "Sound from browser sources (alerts, videos) goes to the stream as one more mixer channel, without turning system audio on. With system audio on it is already part of it.",
+                        )),
+                        Switch::new("web-enabled").checked(audio.web_enabled).on_change(on(main, |m, on: &bool, _, cx| {
+                            m.config.audio.web_enabled = *on;
+                            m.audio_changed(cx);
+                        })),
+                        cx,
+                    ),
+                ],
                 cx,
             ))
     }

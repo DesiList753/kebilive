@@ -113,18 +113,28 @@ fn next_due(last: Instant, last_preview: Option<Instant>, interval: Duration, no
     last + interval + if pacing { PREVIEW_SLACK } else { Duration::ZERO }
 }
 
+/// Barras fijas (L y R): micrófono, sistema, máster y páginas web. Las de
+/// cada aplicación van detrás, en el orden de `Meters::apps`.
+pub const FIXED_BARS: usize = 8;
+/// Primera barra del canal de las páginas web.
+pub const WEB_BAR: usize = 6;
+
 pub struct Meters {
     engine: Engine,
-    /// Nivel mostrado (dB): micro L/R, sistema L/R, máster L/R.
-    pub db: [f32; 6],
+    /// Nivel mostrado (dB): micro L/R, sistema L/R, máster L/R, páginas web
+    /// L/R y luego L/R de cada aplicación.
+    pub db: Vec<f32>,
     pub mic_live: bool,
     pub system_live: bool,
     /// El micrófono llega recortado del dispositivo.
     pub mic_clipping: bool,
+    pub web_live: bool,
+    /// Canales de aplicación que capturan: id, si llega sonido y si está abierta.
+    pub apps: Vec<(u64, bool, bool)>,
     /// Pico retenido de cada barra (dB).
-    held: [f32; 6],
+    held: Vec<f32>,
     /// Niveles del último repintado.
-    drawn: [f32; 6],
+    drawn: Vec<f32>,
     last: Instant,
     /// Último frame del preview (marca el ritmo mientras llegan).
     last_preview: Option<Instant>,
@@ -155,12 +165,14 @@ impl Meters {
         .detach();
         Self {
             engine,
-            db: [FLOOR_DB; 6],
+            db: vec![FLOOR_DB; FIXED_BARS],
             mic_live: false,
             system_live: false,
             mic_clipping: false,
-            held: [FLOOR_DB; 6],
-            drawn: [FLOOR_DB; 6],
+            web_live: false,
+            apps: Vec::new(),
+            held: vec![FLOOR_DB; FIXED_BARS],
+            drawn: vec![FLOOR_DB; FIXED_BARS],
             last: Instant::now(),
             last_preview: None,
         }
@@ -189,13 +201,25 @@ impl Meters {
         let dt = now.saturating_duration_since(self.last).as_secs_f32().min(0.1);
         self.last = now;
         let raw = self.engine.levels();
-        let peaks = [raw.mic.0, raw.mic.1, raw.system.0, raw.system.1, raw.master.0, raw.master.1];
+        let mut peaks: ArrayVec<f32, 64> = ArrayVec::new();
+        peaks.extend([raw.mic.0, raw.mic.1, raw.system.0, raw.system.1, raw.master.0, raw.master.1, raw.web.0, raw.web.1]);
+        // Más canales de los que caben no se pintan (56 barras: 28 aplicaciones).
+        peaks.extend(raw.apps.iter().flat_map(|app| [app.peak.0, app.peak.1]).take(64 - FIXED_BARS));
+        let apps: Vec<(u64, bool, bool)> = raw.apps.iter().map(|app| (app.id, app.live, app.open)).collect();
         let mut changed = self.mic_live != raw.mic_live
             || self.system_live != raw.system_live
-            || self.mic_clipping != raw.mic_clipping;
+            || self.mic_clipping != raw.mic_clipping
+            || self.web_live != raw.web_live
+            || self.apps != apps;
         self.mic_live = raw.mic_live;
         self.system_live = raw.system_live;
         self.mic_clipping = raw.mic_clipping;
+        self.web_live = raw.web_live;
+        self.apps = apps;
+        // Un canal que aparece empieza en silencio; el que se va se lleva sus barras.
+        for levels in [&mut self.db, &mut self.held, &mut self.drawn] {
+            levels.resize(peaks.len(), FLOOR_DB);
+        }
         for ((shown, held), peak) in self.db.iter_mut().zip(&mut self.held).zip(peaks) {
             *held = hold(*held, to_db(peak), dt);
             *shown = follow(*shown, *held, dt);
@@ -205,7 +229,7 @@ impl Meters {
             (db - drawn).abs() >= REDRAW_DB || (*db == FLOOR_DB) != (*drawn == FLOOR_DB)
         });
         if changed {
-            self.drawn = self.db;
+            self.drawn.clone_from(&self.db);
             cx.notify();
         }
     }

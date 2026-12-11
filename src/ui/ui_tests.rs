@@ -311,6 +311,49 @@ fn variable_height_dialogs_are_not_rebuilt_by_preview_frames(cx: &mut TestAppCon
     main.update(cx, |m, _| m.engine.shutdown());
 }
 
+/// Con una fuente de navegador y una aplicación añadida, el mezclador tiene un
+/// canal para cada una entre el del sistema y el máster, con sus barras; al
+/// quitar la aplicación desaparecen las suyas.
+#[gpui_kit::test]
+fn mixer_has_channels_for_web_pages_and_apps(cx: &mut TestAppContext) {
+    use crate::config::{BrowserSource, Scene, Source, SourceKind};
+    let mut config = test_config();
+    let app = config.audio.add_app("aplicacion-de-prueba");
+    // En otra escena: cuenta para mostrar el canal, pero no se abre la página.
+    let mut other = Scene::new("Otra");
+    other.sources.push(Source::new("Alertas", SourceKind::Browser(BrowserSource::default()), (1920, 1080)));
+    config.scenes.push(other);
+    let (handle, shell) = open_shell(cx, config);
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let slots = shell.read_with(cx, |shell, _| shell.meter_slots());
+    assert_eq!(slots.len(), 10, "micro, sistema, máster, páginas y una aplicación");
+    let top = |ix: usize| f32::from(slots[ix].expect("cada barra anota su posición").0.origin.y);
+    assert!(top(3) < top(6) && top(7) < top(8) && top(9) < top(4), "sistema, páginas, aplicación y máster, en ese orden");
+    let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    assert!(vcx.debug_bounds("panel-Mezclador de audio").is_some());
+
+    // El volumen del canal se guarda en la configuración y llega al motor.
+    main.update(cx, |m, cx| {
+        m.config.audio.apps[0].volume = 0.5;
+        m.audio_changed(cx);
+        assert_eq!(m.engine.levels().apps.iter().map(|level| level.id).collect::<Vec<_>>(), [app]);
+    });
+
+    // Con el audio del sistema activo los canales siguen a la vista, en pausa.
+    main.update(cx, |m, cx| {
+        m.config.audio.apps.clear();
+        m.audio_changed(cx);
+    });
+    cx.update_window(handle, |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    let slots = shell.read_with(cx, |shell, _| shell.meter_slots());
+    assert_eq!(slots.len(), 8, "sin la aplicación, sus barras ya no están");
+    assert!(slots.iter().all(Option::is_some));
+    main.update(cx, |m, _| m.engine.shutdown());
+}
+
 /// El nivel de los vúmetros se pinta encima de sus pistas: el panel anota dónde
 /// quedan (micro, sistema y máster; L y R) y siguen ahí aunque el panel se
 /// reutilice de la caché.
@@ -334,7 +377,7 @@ fn meter_levels_are_painted_over_their_tracks(cx: &mut TestAppContext) {
     let meters = shell.read_with(cx, |shell, _| shell.dock_meters());
     let before = shell.read_with(cx, |shell, cx| shell.dock_renders(cx));
     meters.update(cx, |m, cx| {
-        m.db = [-6., -3., -30., -12., 0., -60.];
+        m.db = vec![-6., -3., -30., -12., 0., -60., -60., -60.];
         cx.notify();
     });
     cx.update_window(handle, |_, window, cx| {

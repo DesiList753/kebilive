@@ -12,6 +12,7 @@ use super::enhanced::{EnhancedState, Interleaver};
 use super::flv::{self, MediaPacket, StreamInfo};
 use super::gpu::{EncoderStatus, GpuSampler, GpuStats, Renderer};
 use super::media::VideoControl;
+use super::process_audio::ProcessAudio;
 use super::output::{BroadcastOptions, Broadcaster, DestState, Headers, OutputWorkers, QueueSample};
 use super::recorder::Recorder;
 use super::segment::Segmenter;
@@ -250,7 +251,7 @@ pub struct DestStats {
     pub total_frames: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Levels {
     pub mic: (f32, f32),
     pub system: (f32, f32),
@@ -259,6 +260,21 @@ pub struct Levels {
     pub system_live: bool,
     /// El micrófono llega recortado del dispositivo (ver `AudioInput::clipping`).
     pub mic_clipping: bool,
+    /// El canal de las páginas web (ceros si no captura).
+    pub web: (f32, f32),
+    pub web_live: bool,
+    /// Los canales de aplicación que capturan.
+    pub apps: Vec<AppLevel>,
+}
+
+/// Nivel del canal de una aplicación (`AppAudio::id`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppLevel {
+    pub id: u64,
+    pub peak: (f32, f32),
+    pub live: bool,
+    /// La aplicación está abierta.
+    pub open: bool,
 }
 
 /// Bitrate de vídeo de un lienzo en marcha: el configurado y el que usa ahora
@@ -331,6 +347,9 @@ struct Inner {
     standby: Mutex<Vec<CaptureKey>>,
     capture_slots: Mutex<Arc<CaptureSlots>>,
     audio_sessions: Mutex<AudioSessions>,
+    /// Canales de las páginas web y de aplicaciones. Aparte de
+    /// `audio_sessions` para que leer sus niveles no espere a que abra un micrófono.
+    app_audio: Mutex<AppChannels>,
     /// Último preview de cada lienzo.
     preview: Mutex<[Option<PixelBuffer>; 2]>,
     /// Tamaño en pantalla del preview de cada lienzo.
@@ -375,6 +394,13 @@ struct Inner {
 struct AudioSessions {
     mic: Option<(Option<String>, Arc<dyn Any + Send + Sync>)>,
     system: Option<Arc<dyn Any + Send + Sync>>,
+}
+
+#[derive(Default)]
+struct AppChannels {
+    web: Option<Arc<ProcessAudio>>,
+    /// Id del canal, aplicación y su captura.
+    apps: Vec<(u64, String, Arc<ProcessAudio>)>,
 }
 
 #[derive(Clone)]
@@ -551,6 +577,7 @@ impl Engine {
             standby: Mutex::new(standby_captures(&config.scenes, vertical.is_some())),
             capture_slots: Mutex::default(),
             audio_sessions: Mutex::new(AudioSessions::default()),
+            app_audio: Mutex::default(),
             preview: Mutex::new([None, None]),
             preview_size: Mutex::new([(960, 540), (540, 960)]),
             chat_highlight: Mutex::new(None),
@@ -779,6 +806,52 @@ impl Engine {
             if audio.system_enabled {
                 sessions.system = super::start_system_audio(mixer.system.clone());
             }
+        }
+        drop(sessions);
+        self.apply_app_audio(audio);
+    }
+
+    /// Canales de las páginas web y de aplicaciones.
+    fn apply_app_audio(&self, audio: &AudioSettings) {
+        let mixer = &self.inner.mixer;
+        let separate = audio.separate_channels();
+        let mut channels = self.inner.app_audio.lock();
+        let mut closed: Vec<Arc<ProcessAudio>> = Vec::new();
+        let want_web = separate && audio.web_enabled;
+        if want_web != channels.web.is_some() {
+            closed.extend(channels.web.take());
+            if want_web {
+                // El navegador de las páginas, mientras haya alguna abierta.
+                let pages = platform::web::browser_processes;
+                channels.web = Some(Arc::new(ProcessAudio::start("las páginas web".into(), mixer, pages)));
+            }
+        }
+        if let Some(web) = &channels.web {
+            web.set_volume(audio.web_volume);
+            web.set_muted(audio.web_muted);
+        }
+        let wanted = |id: u64, app: &str| separate && audio.apps.iter().any(|a| a.id == id && a.app == app);
+        let (keep, gone): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut channels.apps).into_iter().partition(|(id, app, _)| wanted(*id, app));
+        channels.apps = keep;
+        closed.extend(gone.into_iter().map(|(_, _, channel)| channel));
+        for app in audio.apps.iter().filter(|_| separate) {
+            let channel = match channels.apps.iter().find(|(id, ..)| *id == app.id) {
+                Some((_, _, channel)) => channel.clone(),
+                None => {
+                    let name = app.app.clone();
+                    let roots = move || platform::process::sound_roots(&platform::process::running(), &name);
+                    let channel = Arc::new(ProcessAudio::start(format!("«{}»", app.app), mixer, roots));
+                    channels.apps.push((app.id, app.app.clone(), channel.clone()));
+                    channel
+                }
+            };
+            channel.set_volume(app.volume);
+            channel.set_muted(app.muted);
+        }
+        drop(channels);
+        if !closed.is_empty() {
+            platform::process::spawn_detached("kebilive-close-capture", move || drop(closed));
         }
     }
 
@@ -1338,6 +1411,7 @@ impl Engine {
     /// Picos de audio desde la última lectura (para los vúmetros).
     pub fn levels(&self) -> Levels {
         let mixer = &self.inner.mixer;
+        let channels = self.inner.app_audio.lock();
         Levels {
             mic: mixer.mic.take_peak(),
             system: mixer.system.take_peak(),
@@ -1345,6 +1419,18 @@ impl Engine {
             mic_live: mixer.mic.is_live(),
             system_live: mixer.system.is_live(),
             mic_clipping: mixer.mic.clipping(),
+            web: channels.web.as_ref().map(|web| web.take_peak()).unwrap_or_default(),
+            web_live: channels.web.as_ref().is_some_and(|web| web.is_live()),
+            apps: channels
+                .apps
+                .iter()
+                .map(|(id, _, channel)| AppLevel {
+                    id: *id,
+                    peak: channel.take_peak(),
+                    live: channel.is_live(),
+                    open: channel.is_open(),
+                })
+                .collect(),
         }
     }
 
@@ -1532,6 +1618,7 @@ impl Engine {
         self.inner.captures.lock().clear();
         *self.inner.capture_slots.lock() = Arc::default();
         *self.inner.audio_sessions.lock() = AudioSessions::default();
+        *self.inner.app_audio.lock() = AppChannels::default();
     }
 }
 
@@ -2753,4 +2840,43 @@ fn restarting_captures_reopens_the_same_ones() {
     // Es otra captura: la anterior se soltó.
     assert!(before.is_some() && slot(&CaptureKey::Window { id: 1, cursor: true }) != before);
     engine.shutdown();
+}
+
+/// Las aplicaciones y las páginas web son canales aparte sólo sin el audio del
+/// sistema, que ya las incluye (si no, sonarían dos veces).
+#[cfg(test)]
+#[test]
+fn app_channels_follow_the_audio_settings() {
+    let mut cfg = Config::default();
+    cfg.audio.mic_enabled = false;
+    cfg.audio.system_enabled = false;
+    let music = cfg.audio.add_app("una-aplicacion-que-no-existe");
+    let (engine, _preview) = Engine::new(&cfg);
+    let channels = |engine: &Engine| {
+        let channels = engine.inner.app_audio.lock();
+        (channels.web.is_some(), channels.apps.iter().map(|(id, app, _)| (*id, app.clone())).collect::<Vec<_>>())
+    };
+    assert_eq!(channels(&engine), (true, vec![(music, "una-aplicacion-que-no-existe".to_string())]));
+    // Cerrada: tiene canal, pero ni está abierta ni suena.
+    let levels = engine.levels();
+    assert_eq!(levels.apps, vec![AppLevel { id: music, peak: (0.0, 0.0), live: false, open: false }]);
+
+    // Quitar una aplicación y añadir otra; apagar el canal de las páginas.
+    cfg.audio.apps.clear();
+    let other = cfg.audio.add_app("otra");
+    cfg.audio.web_enabled = false;
+    engine.apply_app_audio(&cfg.audio);
+    assert_eq!(channels(&engine), (false, vec![(other, "otra".to_string())]));
+
+    // Con el audio del sistema activo no captura ninguno, y vuelven al apagarlo.
+    cfg.audio.web_enabled = true;
+    cfg.audio.system_enabled = true;
+    engine.apply_app_audio(&cfg.audio);
+    assert_eq!(channels(&engine), (false, vec![]));
+    assert!(engine.levels().apps.is_empty());
+    cfg.audio.system_enabled = false;
+    engine.apply_app_audio(&cfg.audio);
+    assert_eq!(channels(&engine), (true, vec![(other, "otra".to_string())]));
+    engine.shutdown();
+    assert_eq!(channels(&engine), (false, vec![]));
 }

@@ -115,7 +115,7 @@ fn playout_time(now: Instant, offset_ns: i64) -> Option<Instant> {
 }
 
 /// Pasa al mezclador un bloque capturado, con el instante de su primer frame.
-fn push_block(input: &AudioInput, block: &Block<'_>) {
+pub(super) fn push_block(input: &AudioInput, block: &Block<'_>) {
     let at = playout_time(Instant::now(), block.offset_ns);
     let channels = block.channels;
     if block.rate == SAMPLE_RATE {

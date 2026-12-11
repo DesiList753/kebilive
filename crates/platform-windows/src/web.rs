@@ -50,6 +50,17 @@ const BROWSER_ARGUMENTS: &str = "--disable-features=CalculateNativeWinOcclusion 
      --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
      --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 
+/// Los navegadores (WebView2) que ha lanzado este proceso para sus páginas:
+/// de ellos y de sus hijos sale el sonido de las páginas.
+pub fn browser_processes() -> Vec<u32> {
+    let own = crate::process::current_id();
+    crate::process::running()
+        .into_iter()
+        .filter(|process| process.parent == own && process.name.eq_ignore_ascii_case(crate::process::WEBVIEW_BROWSER))
+        .map(|process| process.pid)
+        .collect()
+}
+
 /// Lo que se espera a que WebView2 arranque antes de darlo por colgado.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -524,5 +535,50 @@ mod tests {
         assert!(rx.recv_timeout(Duration::from_millis(700)).is_err(), "dormida no entrega imagen");
         opened.set_awake(true);
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "despierta vuelve a entregar imagen");
+    }
+
+    /// El sonido de una página sale de un proceso hijo del navegador que esta
+    /// aplicación lanza: se captura con el del navegador, también si ese hijo
+    /// arranca después (una alerta que suena al rato de abrir la página). Con
+    /// el de este proceso no llega.
+    #[test]
+    fn the_sound_of_a_page_is_captured_with_its_browser() {
+        use crate::audio::{AudioCapture, Source, default_render_endpoint};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let Some(device) = Device::shared() else { return };
+        if default_render_endpoint().is_none() {
+            return;
+        }
+        // Un tono flojo al cabo de un rato, sin gesto del usuario (como las
+        // alertas de un overlay).
+        let tone = "setTimeout(function(){const c=new AudioContext();const o=c.createOscillator();                    const g=c.createGain();g.gain.value=0.05;o.connect(g);g.connect(c.destination);o.start();},2500);";
+        let setup = PageSetup {
+            url: "data:text/html,<body>tono</body>".into(),
+            width: 64,
+            height: 64,
+            user_script: Some(tone.into()),
+            data_dir: std::env::temp_dir().join("kebilive-webview2-test"),
+        };
+        let Some(opened) = WebPage::open(&device, setup, || true, |_| {}) else { return };
+        let browsers = browser_processes();
+        assert_eq!(browsers.len(), 1, "un navegador para las páginas de este proceso: {browsers:?}");
+        let peak = Arc::new(AtomicUsize::new(0));
+        let loudest = peak.clone();
+        let Some(capture) = AudioCapture::start(Source::Process(browsers[0]), move |block| {
+            let top = block.samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            loudest.fetch_max((top * 1_000_000.0) as usize, Ordering::Relaxed);
+        }) else {
+            // Un Windows anterior al 10 2004 no captura por proceso.
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline && peak.load(Ordering::Relaxed) < 10_000 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        drop(opened);
+        drop(capture);
+        let peak = peak.load(Ordering::Relaxed) as f32 / 1_000_000.0;
+        assert!((0.01..0.2).contains(&peak), "el tono de la página llegó con pico {peak}");
     }
 }
