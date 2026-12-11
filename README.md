@@ -29,7 +29,7 @@
 - **Camera background removal** without a green screen, with Windows ML on the graphics card (needs an up-to-date Windows 11).
 - **Recording** to MP4 straight from the stream, no second encode. The file stays playable even if your PC loses power.
 - **Built for long streams**: adaptive bitrate when your upload struggles, and cameras, mics and captures that recover by themselves.
-- **Update notices**: when a new version is out, an **Update** button in the title bar opens its download page. The new version then shows what's new since the one you had.
+- **Updates from the app**: when a new version is out, an **Update** button in the title bar downloads it, installs it and restarts KebiLive. The new version then shows what's new since the one you had.
 - In **English and Spanish**.
 
 ## Light by design

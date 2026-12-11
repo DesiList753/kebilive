@@ -1,18 +1,22 @@
 //! Actualizaciones de la app: busca la última versión publicada en GitHub y
 //! avisa si hay una más nueva, con sus novedades.
 //!
-//! Sin firma de código no hay con qué comprobar que una descarga es nuestra: el
-//! botón abre la página de la release para bajar el instalador a mano. La
-//! descarga y la instalación desde la app (`prepare`, `install_when_closed`)
-//! esperan a que exista esa comprobación.
+//! La copia instalada se actualiza sola: baja el instalador de la release por
+//! HTTPS, comprueba que coincide con el SHA-256 publicado junto a él y, al
+//! cerrar la app, lo ejecuta en silencio y vuelve a abrir KebiLive. Es lo mismo
+//! que bajarlo a mano de la página de la release. Una copia sin instalar (el
+//! zip) no se toca: su botón abre esa página.
 
 use crate::i18n::tr;
 use crate::twitch::http;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::path::{Path, PathBuf};
 
 /// Repositorio de GitHub del que salen las versiones.
 pub const REPO: &str = "DesiList753/kebilive";
+
+/// Tope de la descarga del instalador.
+const MAX_DOWNLOAD: usize = 256 * 1024 * 1024;
 
 /// Versión `X.Y.Z`, con un sufijo opcional (`-beta.1`) que va antes de la final.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,7 +79,7 @@ pub struct Release {
     pub notes: String,
     /// Página de la release en GitHub.
     pub page: String,
-    zip_url: String,
+    setup_url: String,
     sha256_url: String,
 }
 
@@ -87,7 +91,7 @@ impl Release {
             version: Version::parse(version).expect("versión"),
             notes: notes.into(),
             page: format!("https://github.com/{REPO}/releases/tag/v{version}"),
-            zip_url: String::new(),
+            setup_url: String::new(),
             sha256_url: String::new(),
         }
     }
@@ -132,16 +136,16 @@ fn newer_release(release: GitHubRelease, current: &Version) -> Result<Option<Rel
     if release.draft || release.prerelease || version <= *current {
         return Ok(None);
     }
-    let zip_name = zip_file(&version);
+    let setup_name = setup_file(&version);
     let asset = |name: &str| release.assets.iter().find(|a| a.name == name).map(|a| a.browser_download_url.clone());
     // Una versión puede salir sin compilación para Windows: ahí no hay a qué actualizar.
-    if asset(&zip_name).is_none() {
+    if asset(&setup_name).is_none() {
         return Ok(None);
     }
-    let missing = || anyhow!(trf!("La versión {version} no trae {zip_name}", "Version {version} has no {zip_name}"));
+    let missing = || anyhow!(trf!("La versión {version} no trae {setup_name}", "Version {version} has no {setup_name}"));
     Ok(Some(Release {
-        zip_url: asset(&zip_name).ok_or_else(missing)?,
-        sha256_url: asset(&format!("{zip_name}.sha256")).ok_or_else(missing)?,
+        setup_url: asset(&setup_name).ok_or_else(missing)?,
+        sha256_url: asset(&format!("{setup_name}.sha256")).ok_or_else(missing)?,
         notes: release.body.unwrap_or_default().trim().to_string(),
         page: release.html_url,
         version,
@@ -212,9 +216,9 @@ pub fn note_sections(notes: &str) -> Vec<(String, Vec<String>)> {
     sections
 }
 
-/// El zip de `version`, como se sube a la release.
-fn zip_file(version: &Version) -> String {
-    format!("KebiLive-{version}-windows-x64.zip")
+/// El instalador de `version`, como se sube a la release.
+fn setup_file(version: &Version) -> String {
+    format!("KebiLive-{version}-windows-x64-setup.exe")
 }
 
 /// La carpeta de `kebilive.exe`, o `None` si es una compilación de desarrollo:
@@ -230,24 +234,85 @@ pub fn running_app() -> Option<PathBuf> {
 }
 
 /// Por qué no se puede instalar la versión nueva desde la app; `None` si se
-/// puede. Sin firma con la que comprobar la descarga, siempre se baja a mano
-/// desde la página de la release.
-pub fn install_blocker(_app: Option<&Path>) -> Option<&'static str> {
-    Some(tr("La versión nueva se instala a mano.", "The new version is installed by hand."))
+/// puede. Sólo la copia que puso el instalador (la que tiene su desinstalador
+/// al lado) se actualiza sola: la del zip se baja a mano.
+pub fn install_blocker(app: Option<&Path>) -> Option<&'static str> {
+    match app {
+        Some(app) if app.join("unins000.exe").is_file() => None,
+        Some(_) => Some(tr(
+            "Esta copia no está instalada (es la del zip): la versión nueva se baja a mano.",
+            "This copy isn't installed (it's the zip one): the new version is downloaded by hand.",
+        )),
+        None => Some(tr("Las compilaciones de desarrollo no se actualizan solas.", "Development builds don't update themselves.")),
+    }
 }
 
-// Mientras `install_blocker` no lo permita, nunca se llega a preparar ni a instalar nada.
-
-pub fn prepare(_: &Release, _: &Path, _: &mut dyn FnMut(usize, Option<usize>)) -> Result<PathBuf> {
-    bail!("{}", tr("La versión nueva se instala a mano.", "The new version is installed by hand."))
+/// Carpeta donde espera el instalador descargado.
+fn staging_dir() -> Result<PathBuf> {
+    Ok(dirs::data_local_dir().context("sin %LOCALAPPDATA%")?.join("KebiLive").join("Update"))
 }
 
-pub fn install_when_closed(_: &Path, _: &Path) -> Result<()> {
-    bail!("{}", tr("La versión nueva se instala a mano.", "The new version is installed by hand."))
+/// Baja el instalador de `release` y comprueba su SHA-256. Devuelve su ruta.
+pub fn prepare(release: &Release, _app: &Path, progress: &mut dyn FnMut(usize, Option<usize>)) -> Result<PathBuf> {
+    let setup = http::download_with_progress(&release.setup_url, MAX_DOWNLOAD, progress)?;
+    let expected = http::download(&release.sha256_url)?;
+    let expected = String::from_utf8_lossy(&expected);
+    let expected = expected.split_whitespace().next().unwrap_or_default();
+    ensure!(
+        expected.len() == 64 && expected.eq_ignore_ascii_case(&sha256_hex(&setup)),
+        "{}",
+        tr("La descarga no coincide con su SHA-256", "The download doesn't match its SHA-256")
+    );
+    let stage = staging_dir()?;
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&stage)?;
+    let path = stage.join(setup_file(&release.version));
+    std::fs::write(&path, &setup).context(tr("No se pudo guardar la versión nueva", "Could not save the new version"))?;
+    Ok(path)
+}
+
+/// Deja preparado un proceso que, cuando esta app se cierre, ejecuta el
+/// instalador en silencio y abre otra vez KebiLive (la versión nueva).
+pub fn install_when_closed(setup: &Path, _app: &Path) -> Result<()> {
+    use std::os::windows::process::CommandExt as _;
+    // Sin consola y en su propio grupo: sigue vivo al cerrarse la app.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    let exe = std::env::current_exe()?;
+    let script = install_script(std::process::id(), setup, &exe);
+    std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+        .spawn()
+        .context(tr("No se pudo preparar la instalación", "Could not prepare the installation"))?;
+    Ok(())
+}
+
+/// La orden de PowerShell que espera a que se cierre la app (`pid`), instala y
+/// la vuelve a abrir. Si la app tarda, el instalador la cierra él mismo.
+fn install_script(pid: u32, setup: &Path, exe: &Path) -> String {
+    let quote = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', "''"));
+    format!(
+        "Wait-Process -Id {pid} -Timeout 60 -ErrorAction SilentlyContinue; \
+         Start-Process -FilePath {setup} -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOCANCEL' -Wait; \
+         Remove-Item -LiteralPath {setup} -Force -ErrorAction SilentlyContinue; \
+         Start-Process -FilePath {exe}",
+        setup = quote(setup),
+        exe = quote(exe),
+    )
 }
 
 /// Borra lo que quedara de una actualización a medias.
-pub fn clean_leftovers(_: &Path) {}
+pub fn clean_leftovers(_: &Path) {
+    if let Ok(stage) = staging_dir() {
+        let _ = std::fs::remove_dir_all(stage);
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
 
 #[cfg(test)]
 mod tests {
@@ -287,18 +352,18 @@ mod tests {
     }
 
     #[test]
-    fn picks_newer_releases_with_their_zip() {
-        let name = zip_file(&v("0.4.0"));
-        assert_eq!(name, "KebiLive-0.4.0-windows-x64.zip");
+    fn picks_newer_releases_with_their_installer() {
+        let name = setup_file(&v("0.4.0"));
+        assert_eq!(name, "KebiLive-0.4.0-windows-x64-setup.exe");
         let files = [name.clone(), format!("{name}.sha256")];
         let zip: Vec<&str> = files.iter().map(String::as_str).collect();
         let release = newer_release(github("v0.4.0", &zip), &v("0.3.0")).unwrap().unwrap();
         assert_eq!(release.version, v("0.4.0"));
-        assert_eq!(release.zip_url, format!("https://example.com/{name}"));
+        assert_eq!(release.setup_url, format!("https://example.com/{name}"));
         assert_eq!(release.sha256_url, format!("https://example.com/{name}.sha256"));
         assert_eq!(release.notes, "## New\n\n- something");
-        let mac = ["KebiLive-0.4.0-macos-arm64.zip", "KebiLive-0.4.0-macos-arm64.zip.sha256"];
-        assert!(newer_release(github("v0.4.0", &mac), &v("0.3.0")).unwrap().is_none(), "sin zip de Windows");
+        let zip_only = ["KebiLive-0.4.0-windows-x64.zip", "KebiLive-0.4.0-windows-x64.zip.sha256"];
+        assert!(newer_release(github("v0.4.0", &zip_only), &v("0.3.0")).unwrap().is_none(), "sin instalador");
         assert!(newer_release(github("v0.4.0", &zip), &v("0.4.0")).unwrap().is_none(), "la misma");
         assert!(newer_release(github("v0.4.0", &zip), &v("0.5.0")).unwrap().is_none(), "una anterior");
         assert!(newer_release(github("v0.4.0", &zip[..1]), &v("0.3.0")).is_err(), "sin su SHA-256");
@@ -309,7 +374,7 @@ mod tests {
 
     #[test]
     fn parses_the_github_answer() {
-        let zip = zip_file(&v("0.3.0"));
+        let zip = setup_file(&v("0.3.0"));
         let json = format!(
             r#"{{"tag_name":"v0.3.0","html_url":"https://github.com/midudev/midulive/releases/tag/v0.3.0",
             "draft":false,"prerelease":false,"body":null,"assets":[
@@ -352,9 +417,22 @@ mod tests {
     }
 
     #[test]
-    fn the_new_version_is_installed_by_hand() {
+    fn only_the_installed_copy_updates_itself() {
         assert!(install_blocker(None).is_some());
-        assert!(install_blocker(Some(Path::new(r"C:\Users\x\KebiLive"))).is_some());
+        let dir = std::env::temp_dir().join(format!("kebilive-update-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(install_blocker(Some(&dir)).is_some(), "la del zip");
+        std::fs::write(dir.join("unins000.exe"), b"").unwrap();
+        assert!(install_blocker(Some(&dir)).is_none(), "la instalada");
+        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(running_app(), None, "las pruebas las lanza Cargo");
+    }
+
+    #[test]
+    fn the_install_script_quotes_its_paths() {
+        let script = install_script(42, Path::new(r"C:\Users\O'Brien\setup.exe"), Path::new(r"C:\Apps\KebiLive.exe"));
+        assert!(script.starts_with("Wait-Process -Id 42 "));
+        assert!(script.contains(r"-FilePath 'C:\Users\O''Brien\setup.exe' -ArgumentList '/VERYSILENT'"));
+        assert!(script.ends_with(r"Start-Process -FilePath 'C:\Apps\KebiLive.exe'"));
     }
 }

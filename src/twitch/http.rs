@@ -37,6 +37,16 @@ impl Response {
     }
 }
 
+/// Descarga un archivo grande avisando del progreso: `progress(recibido, total)`
+/// tras cada lectura; `total` es `None` si el servidor no lo dice.
+pub fn download_with_progress(url: &str, max: usize, progress: &mut dyn FnMut(usize, Option<usize>)) -> Result<Vec<u8>> {
+    let resp = fetch("GET", url, &[], Body::None, max, progress)?;
+    if !resp.ok() {
+        bail!("{}", trf!("Descarga fallida ({}): {url}", "Download failed ({}): {url}", resp.status));
+    }
+    Ok(resp.body)
+}
+
 /// Descarga un recurso (p. ej. la imagen de una insignia).
 pub fn download(url: &str) -> Result<Vec<u8>> {
     let resp = request("GET", url, &[], Body::None)?;

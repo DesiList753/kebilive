@@ -47,7 +47,7 @@ The installer ([`resources/windows/installer.iss`](../resources/windows/installe
 
 ### How the app updates
 
-The app asks GitHub for the latest release of this repository when it opens and every 6 hours (**Settings → General → Check for updates**). It only offers releases that include `KebiLive-X.Y.Z-windows-x64.zip` and its SHA-256. If one is newer, an **Update** button shows up in the title bar and opens the release page to download the installer: without a code signature there is nothing to check a download against, so the app doesn't install anything by itself.
+The app asks GitHub for the latest release of this repository when it opens and every 6 hours (**Settings → General → Check for updates**). It only offers releases that include `KebiLive-X.Y.Z-windows-x64-setup.exe` and its SHA-256. If one is newer, an **Update** button shows up in the title bar. In a copy put there by the installer, it downloads the installer over HTTPS to `%LOCALAPPDATA%\KebiLive\Update`, checks it against the published SHA-256, closes the app, runs it silently (`/VERYSILENT`) and opens KebiLive again. That is as safe as downloading it by hand from the release page, no more: there is no code signature yet. During a stream or a recording it waits until it ends. The zip copy can't replace itself, so there the button opens the release page.
 
 The profile remembers the last version that opened it (`last_version`). When a newer one opens it, the app reads the notes of every release in between from GitHub and shows them as a timeline, so skipping versions loses nothing. Profiles saved before that field existed count as coming from 0.4.0. Without network, it tries again the next time.
 
