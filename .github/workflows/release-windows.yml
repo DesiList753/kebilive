@@ -1,8 +1,8 @@
 name: Windows release
 
 # Al publicarse una release se compila aquí y se le añaden el instalador, el zip,
-# sus SHA-256 y la firma del instalador (.sig), sin la que la app no se
-# actualiza. A mano (Run workflow) se añaden a una versión ya publicada o se
+# sus SHA-256, la firma del instalador (.sig), sin la que la app no se
+# actualiza, y latest.json (la descripción de la release para la app). A mano (Run workflow) se añaden a una versión ya publicada o se
 # reintenta.
 #
 # La firma necesita el secreto KEBILIVE_UPDATE_KEY (la clave de
@@ -74,4 +74,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/KebiLive-*-windows-x64* --clobber
+        run: |
+          gh release upload "$TAG" dist/KebiLive-*-windows-x64* --clobber
+          # La descripción de la release, como la da la API: la app la lee de aquí
+          # cuando la API le responde 403 por el límite de consultas por IP.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > dist/latest.json
+          gh release upload "$TAG" dist/latest.json --clobber

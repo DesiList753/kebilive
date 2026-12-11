@@ -126,14 +126,38 @@ struct GitHubAsset {
 }
 
 /// La última versión publicada, si es más nueva que `current`.
+///
+/// La API de GitHub sólo deja 60 consultas por hora a cada dirección IP sin
+/// cuenta, y hay conexiones que comparten IP entre mucha gente: a esas les
+/// responde 403 casi siempre. Si la API falla, se lee lo mismo de
+/// `latest.json`, un archivo de la propia release que no pasa por ese límite.
 pub fn check(current: &Version) -> Result<Option<Release>> {
+    let release = latest_from_api().or_else(|api_error| {
+        latest_from_manifest().map_err(|manifest_error| {
+            log::info!("Tampoco se pudo leer latest.json: {manifest_error:#}");
+            api_error
+        })
+    })?;
+    newer_release(release, current)
+}
+
+fn latest_from_api() -> Result<GitHubRelease> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let resp = http::request("GET", &url, &[("X-GitHub-Api-Version", "2022-11-28")], http::Body::None)
         .context(tr("No se pudo consultar la última versión", "Could not look up the latest version"))?;
     if !resp.ok() {
         bail!("{}", trf!("GitHub respondió {}: {}", "GitHub answered {}: {}", resp.status, resp.error_message()));
     }
-    newer_release(resp.json()?, current)
+    resp.json()
+}
+
+/// La descripción de la última release que el flujo de publicación sube junto
+/// al instalador, con el mismo formato que da la API.
+fn latest_from_manifest() -> Result<GitHubRelease> {
+    let url = format!("https://github.com/{REPO}/releases/latest/download/latest.json");
+    let resp = http::request("GET", &url, &[], http::Body::None)?;
+    ensure!(resp.ok(), "latest.json: {}", resp.status);
+    resp.json()
 }
 
 fn newer_release(release: GitHubRelease, current: &Version) -> Result<Option<Release>> {

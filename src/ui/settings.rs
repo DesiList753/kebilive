@@ -1667,6 +1667,16 @@ impl SettingsView {
                             .on_change(on(main, |m, on: &bool, _, cx| m.set_check_updates(*on, cx))),
                         cx,
                     ),
+                    row_owned_hint(
+                        tr("Versión", "Version"),
+                        trf!("Tienes KebiLive {}.", "You have KebiLive {}.", env!("CARGO_PKG_VERSION")),
+                        Button::new("check-updates-now")
+                            .small()
+                            .outline()
+                            .label(tr("Buscar ahora", "Check now"))
+                            .on_click(on(main, |m, _: &ClickEvent, _, cx| m.updater.update(cx, |u, cx| u.check(true, cx)))),
+                        cx,
+                    ),
                 ],
                 cx,
             ))
