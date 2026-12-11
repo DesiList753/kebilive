@@ -197,7 +197,7 @@ impl Authorization {
     }
 }
 
-const PAGE: &str = "<!doctype html><meta charset=utf-8><title>Midulive</title>\
+pub(crate) const PAGE: &str = "<!doctype html><meta charset=utf-8><title>Midulive</title>\
 <body style=\"font:16px -apple-system,sans-serif;background:#0e0f13;color:#e6e8ee;display:grid;place-items:center;height:90vh\">\
 <div style=\"text-align:center\"><h2>{title}</h2><p style=\"color:#8b93a7\">{detail}</p></div>";
 
@@ -274,7 +274,7 @@ fn handle_redirect(mut stream: TcpStream, state: &str) -> Result<Option<String>>
     Ok(code)
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -296,7 +296,7 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn query_params(target: &str) -> Vec<(String, String)> {
+pub(crate) fn query_params(target: &str) -> Vec<(String, String)> {
     let query = target.split_once('?').map(|(_, q)| q).unwrap_or_default();
     query
         .split('&')
@@ -472,7 +472,7 @@ impl Client {
         Ok(())
     }
 
-    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+    pub(super) fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
         let url = format!("{API}{path}");
         let send = |token: &str| {
             let auth = format!("Bearer {token}");

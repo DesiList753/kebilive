@@ -7,7 +7,7 @@ use crate::i18n::tr;
 use crate::config::{
     AUDIO_BITRATES, Canvas, Destination, EncoderKind, FRAME_RATES, H264Profile, MouseAction, Platform, RESOLUTIONS,
     RateControl,
-    RecordCodec, RecordQuality, VERTICAL_RESOLUTIONS, YouTubeClient,
+    KickClient, RecordCodec, RecordQuality, VERTICAL_RESOLUTIONS, YouTubeClient,
 };
 use crate::engine::devices::{self, DeviceInfo};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -39,6 +39,8 @@ pub struct SettingsView {
     record_dir: Entity<InputState>,
     /// Cliente OAuth de YouTube: Client ID y secreto.
     youtube_client: [Entity<InputState>; 2],
+    /// App de Kick: Client ID y secreto.
+    kick_client: [Entity<InputState>; 2],
     /// Idioma de los textos de ejemplo de los campos (se puede cambiar con Ajustes abierto).
     english: bool,
     _subs: Vec<Subscription>,
@@ -65,9 +67,10 @@ fn open_with(m: &mut MainView, tab: usize, expanded: Option<u64>, window: &mut W
     let config = m.config.clone();
     let twitch = m.twitch.clone();
     let youtube = m.youtube.clone();
+    let kick = m.kick.clone();
     let live = m.live_signal.clone();
     let view = cx.new(|cx| {
-        let mut view = SettingsView::new(main, twitch, youtube, live, &config, window, cx);
+        let mut view = SettingsView::new(main, twitch, youtube, kick, live, &config, window, cx);
         view.tab = tab.min(SECTIONS - 1);
         view.expanded = expanded;
         view
@@ -200,6 +203,7 @@ impl SettingsView {
         main: Entity<MainView>,
         twitch: Entity<super::twitch::Twitch>,
         youtube: Entity<super::youtube::YouTube>,
+        kick: Entity<super::kick::Kick>,
         live: Entity<super::main_view::Ticker>,
         config: &crate::config::Config,
         window: &mut Window,
@@ -214,6 +218,7 @@ impl SettingsView {
             }),
             cx.observe(&twitch, |_, _, cx| cx.notify()),
             cx.observe(&youtube, |_, _, cx| cx.notify()),
+            cx.observe(&kick, |_, _, cx| cx.notify()),
             // Estado de Enhanced Broadcasting durante el directo.
             cx.observe(&live, |_, _, cx| cx.notify()),
             // Al cerrar Ajustes deja de esperar el botón del ratón que se iba a asignar.
@@ -291,6 +296,28 @@ impl SettingsView {
             }));
             state
         });
+        let saved = &config.kick_client;
+        let set_id: fn(&mut KickClient, String) = |c, v| c.id = v;
+        let set_secret: fn(&mut KickClient, String) = |c, v| c.secret = v;
+        let [id_placeholder, secret_placeholder] = kick_client_placeholders();
+        let kick_client = [
+            (&saved.id, id_placeholder, false, set_id),
+            (&saved.secret, secret_placeholder, true, set_secret),
+        ]
+        .map(|(value, placeholder, masked, set)| {
+            let state =
+                cx.new(|cx| InputState::new(window, cx).default_value(value.clone()).placeholder(placeholder).masked(masked));
+            subs.push(cx.subscribe(&state, move |this: &mut Self, state, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let value = state.read(cx).value().trim().to_string();
+                    this.main.update(cx, |m, cx| {
+                        set(&mut m.config.kick_client, value);
+                        m.settings_changed(cx);
+                    });
+                }
+            }));
+            state
+        });
         let mut this = Self {
             main,
             tab: 0,
@@ -300,6 +327,7 @@ impl SettingsView {
             vertical_bitrate,
             record_dir,
             youtube_client,
+            kick_client,
             english: crate::i18n::is_english(),
             _subs: subs,
         };
@@ -360,6 +388,9 @@ impl SettingsView {
             }
         }
         for (input, text) in self.youtube_client.iter().zip(youtube_client_placeholders()) {
+            set(input, text);
+        }
+        for (input, text) in self.kick_client.iter().zip(kick_client_placeholders()) {
             set(input, text);
         }
     }
@@ -435,6 +466,11 @@ impl SettingsView {
 /// Textos de ejemplo de los campos de un destino: nombre, servidor y clave.
 fn dest_placeholders() -> [&'static str; 3] {
     [tr("Nombre", "Name"), tr("rtmps://servidor/app", "rtmps://server/app"), tr("Clave de emisión", "Stream key")]
+}
+
+/// Textos de ejemplo de la app de Kick: Client ID y secreto.
+fn kick_client_placeholders() -> [&'static str; 2] {
+    ["Client ID", tr("Secreto del cliente", "Client secret")]
 }
 
 /// Textos de ejemplo del cliente OAuth de YouTube: Client ID y secreto.
@@ -834,6 +870,7 @@ impl SettingsView {
         let primary = m.config.primary_destination(dest.platform).map(|d| d.id) == Some(id);
         let linked = primary && dest.platform == Platform::Twitch;
         let linked_youtube = primary && dest.platform == Platform::YouTube;
+        let linked_kick = primary && dest.platform == Platform::Kick;
         // Señal extra de una plataforma (p. ej. YouTube vertical): con nombre propio y se puede borrar.
         let extra = !custom && !primary;
         let named = custom || extra;
@@ -843,10 +880,13 @@ impl SettingsView {
         let vertical_on = m.config.vertical.enabled;
         let twitch = m.twitch.clone();
         let youtube = m.youtube.clone();
+        let kick = m.kick.clone();
         let account = if linked {
             twitch.read(cx).user.as_ref().map(|u| u.display_name.clone())
         } else if linked_youtube {
             youtube.read(cx).channel.as_ref().map(|c| c.title.clone())
+        } else if linked_kick {
+            kick.read(cx).slug.clone()
         } else {
             None
         };
@@ -919,6 +959,18 @@ impl SettingsView {
                     ))
                 })
                 .when(linked_youtube, |el| el.child(super::youtube::settings_block(&youtube, &main, cx)))
+                .when(linked_kick && kick.read(cx).asks_client(), |el| {
+                    let [client_id, secret] = &self.kick_client;
+                    el.child(labeled(
+                        tr("App de Kick", "Kick app"),
+                        v_flex()
+                            .gap_2()
+                            .child(div().debug_selector(|| "kick-client-id".into()).child(Input::new(client_id).small()))
+                            .child(Input::new(secret).small().mask_toggle()),
+                        cx,
+                    ))
+                })
+                .when(linked_kick, |el| el.child(super::kick::settings_block(&kick, &main, cx)))
                 .when(named, |el| el.child(labeled(tr("Nombre", "Name"), Input::new(&inputs.name).small(), cx)))
                 .child(labeled(tr("Servidor", "Server"), Input::new(&inputs.server).small(), cx))
                 .when(!key_from_account, |el| {

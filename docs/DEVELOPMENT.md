@@ -15,18 +15,21 @@ cargo test -p midulive-platform-windows   # tests of the Windows layer (capture,
 
 ## Platform credentials
 
-Twitch and YouTube sign-in need OAuth apps of your own. They are not in the code, so a fork can't present itself as this app. Put them in `.env.local` (ignored by git); `build.rs` embeds them at compile time:
+Twitch, YouTube and Kick sign-in need OAuth apps of your own. They are not in the code, so a fork can't present itself as this app. Put them in `.env.local` (ignored by git); `build.rs` embeds them at compile time:
 
 ```sh
 MIDULIVE_TWITCH_CLIENT_ID=...
 MIDULIVE_YOUTUBE_CLIENT_ID=...
 MIDULIVE_YOUTUBE_CLIENT_SECRET=...
+MIDULIVE_KICK_CLIENT_ID=...
+MIDULIVE_KICK_CLIENT_SECRET=...
 ```
 
 Environment variables with the same names work too, at build time or at run time. If you create `.env.local` after a build, `touch build.rs`.
 
 - **Twitch**: register an app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps) with client type **Public** (`http://localhost` works as redirect URL). Sign-in uses the OAuth device code flow.
-- **YouTube**: create an OAuth client of type **Desktop app** in [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable **YouTube Data API v3** and add your account as a test user. The secret of a desktop client is not confidential. It can also be set in **Settings → Stream**. The live chat is polled (5 quota units per request, 10,000 a day by default): every 4 s while busy, up to 12 s when quiet.
+- **YouTube**: create an OAuth client of type **Desktop app** in [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable **YouTube Data API v3** and add your account as a test user. The secret of a desktop client is not confidential. It can also be set in **Settings → Stream**. The live chat is polled (5 quota units per request, 10,000 a day by default): every 4 s while busy, up to 12 s when quiet. Editing the stream info costs 50 units per save.
+- **Kick**: create an app at [kick.com/settings/developer](https://kick.com/settings/developer) with redirect URL `http://localhost:47615/callback` and the scopes to read the user, read and write the channel and read the stream key. Kick requires the client secret on every token request, so whoever has a build with it embedded can read it; keep personal builds personal. Both values can also be set in **Settings → Stream → Kick**.
 
 ## Continuous integration
 
@@ -38,7 +41,7 @@ Environment variables with the same names work too, at build time or at run time
 2. Commit it as `chore(release): vX.Y.Z` and push it.
 3. Publish the release on GitHub with the tag `vX.Y.Z`, for example with `gh release create vX.Y.Z --generate-notes`.
 
-When a release is published, [`.github/workflows/release-windows.yml`](../.github/workflows/release-windows.yml) checks out its tag on a Windows runner, installs Inno Setup, runs `scripts/package-windows.sh` and attaches `Midulive-X.Y.Z-windows-x64-setup.exe`, `Midulive-X.Y.Z-windows-x64.zip` and their SHA-256 files to the release, about 20 minutes later. It stops if the tag and the version in `Cargo.toml` don't match. It needs the repository secret `MIDULIVE_TWITCH_CLIENT_ID` (the value in `.env.local`) and, if YouTube sign-in should work out of the box, `MIDULIVE_YOUTUBE_CLIENT_ID` and `MIDULIVE_YOUTUBE_CLIENT_SECRET`. To retry it, or to add the build to a release published earlier, run the workflow by hand with the tag.
+When a release is published, [`.github/workflows/release-windows.yml`](../.github/workflows/release-windows.yml) checks out its tag on a Windows runner, installs Inno Setup, runs `scripts/package-windows.sh` and attaches `Midulive-X.Y.Z-windows-x64-setup.exe`, `Midulive-X.Y.Z-windows-x64.zip` and their SHA-256 files to the release, about 20 minutes later. It stops if the tag and the version in `Cargo.toml` don't match. It needs the repository secret `MIDULIVE_TWITCH_CLIENT_ID` (the value in `.env.local`) and, if YouTube sign-in should work out of the box, `MIDULIVE_YOUTUBE_CLIENT_ID` and `MIDULIVE_YOUTUBE_CLIENT_SECRET` (and the same for Kick with `MIDULIVE_KICK_CLIENT_ID` and `MIDULIVE_KICK_CLIENT_SECRET`). To retry it, or to add the build to a release published earlier, run the workflow by hand with the tag.
 
 The installer ([`resources/windows/installer.iss`](../resources/windows/installer.iss)) installs for the current user in `%LOCALAPPDATA%\Programs\Midulive`, without administrator rights, adds Midulive to the Start menu and installs newer versions over the old one. Uninstalling keeps settings and logs. Neither the installer nor the `.exe` is signed, so SmartScreen warns the first time they are opened.
 
@@ -106,7 +109,8 @@ src/
                        and PC audio), video_encoder (Media Foundation H.264 / HEVC), segment
                        (background removal with Windows ML), browser (WebView2), media (video files)
   twitch/              OAuth (device code), Helix API, IRC chat, chat commands
-  youtube/             OAuth (PKCE, local port), Data API, chat polling
+  youtube/             OAuth (PKCE, local port), Data API, chat polling, stream info
+  kick/                OAuth (PKCE, fixed local port), public API: channel, stream info, key
   ui/                  GPUI interface
 vendor/gpui-pre/       GPUI 0.3.12 with performance patches (see its MIDULIVE.md)
 crates/platform-windows/  safe wrappers over the Windows APIs: Windows.Graphics.Capture, Direct3D 11,

@@ -2,7 +2,7 @@
 
 ## Getting started
 
-1. Open **Settings → Stream** (`Ctrl+,`), paste the stream key of each platform and turn it on. For Twitch and YouTube, **Connect** fills it in for you.
+1. Open **Settings → Stream** (`Ctrl+,`), paste the stream key of each platform and turn it on. For Twitch, YouTube and Kick, **Connect** fills it in for you.
 2. Add sources with **+** in the Sources panel. Drag them in the preview to move and resize (they snap to edges and center; hold `Shift` to resize freely, or `Alt` on a corner to crop).
 3. Hold **Start Streaming** until it fills up (or press `Ctrl+Shift+S`). Stopping works the same way.
 
@@ -27,7 +27,7 @@ Windows doesn't ask for permission to use the screen, camera or microphone, unle
 | --- | --- | --- |
 | YouTube | **Connect to YouTube**, or YouTube Studio → Go live | Supports HEVC |
 | Twitch | **Connect to Twitch**, or Creator Dashboard → Settings → Stream | Up to 8500 kbps. Enhanced Broadcasting optional |
-| Kick | Dashboard → Settings → Stream URL & Key | Use the server URL Kick gives you |
+| Kick | **Connect to Kick**, or Dashboard → Settings → Stream URL & Key | Use the server URL Kick gives you |
 | Instagram | instagram.com → Create → Live video | Vertical. Audio is sent at 44.1 kHz, as Instagram requires |
 | TikTok | LIVE Studio / LIVE Producer | Needs RTMP access on your account; paste the server URL too |
 | X | Media Studio → Producer → Sources | Requires Premium |
@@ -50,6 +50,16 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 ## YouTube
 
 **Connect to YouTube** (Settings → Stream → YouTube) signs in with your Google account, fills in the server and key, and adds the live chat to the side panel while a stream is live.
+
+In the side panel, **Stream info → YouTube** edits the current broadcast (live, scheduled or your always-on one): title, description, category, tags and visibility. With several broadcasts, pick which one at the top.
+
+## Kick
+
+**Connect to Kick** (Settings → Stream → Kick) opens the browser to authorize the app and fills in the server and key. It needs a Kick app first: the settings show where to create one and the redirect URL to paste. In the side panel, **Stream info → Kick** changes the title, category (type to search) and up to 10 tags. Language and mature content can only be changed in Kick's dashboard; the panel links to it.
+
+## Stream info
+
+When more than one platform is connected, the **Stream info** tab shows a button for each one. Saving one platform doesn't touch the others, and changes apply right away, also mid-stream.
 
 ## Chat
 

@@ -14,6 +14,7 @@ compile_error!("Midulive sólo funciona en Windows.");
 mod i18n;
 mod config;
 mod engine;
+mod kick;
 mod logging;
 mod obs_import;
 mod selftest;

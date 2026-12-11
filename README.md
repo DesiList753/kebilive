@@ -24,7 +24,7 @@
 
 - **Multistream** to YouTube, Twitch, Kick, Instagram, TikTok, X, Facebook or any RTMP server. Encoded once, sent everywhere; a dropped destination reconnects on its own.
 - **Horizontal and vertical at the same time**: a second 9:16 canvas with its own layout for TikTok, Instagram and YouTube Shorts.
-- **Twitch and YouTube built in**: sign in and the stream key sets itself. Both chats in one panel, stream title and category without leaving the app, Twitch Enhanced Broadcasting.
+- **Twitch, YouTube and Kick built in**: sign in and the stream key sets itself. Twitch and YouTube chats in one panel, title, category, tags and the rest of each platform's stream info without leaving the app, Twitch Enhanced Broadcasting.
 - **Sources**: screen, window, camera, mic, PC audio, images, video, text, countdowns, web pages and on-screen chat.
 - **Camera background removal** without a green screen, with Windows ML on the graphics card (needs an up-to-date Windows 11).
 - **Recording** to MP4 straight from the stream, no second encode. The file stays playable even if your PC loses power.
@@ -53,7 +53,7 @@ git clone https://github.com/DesiList753/midulive && cd midulive
 cargo run --release
 ```
 
-Signing in to Twitch or YouTube needs your own app credentials in `.env.local`: see [Development](docs/DEVELOPMENT.md#platform-credentials).
+Signing in to Twitch, YouTube or Kick needs your own app credentials in `.env.local`: see [Development](docs/DEVELOPMENT.md#platform-credentials).
 
 ## Thanks
 

@@ -1,10 +1,12 @@
-//! Panel lateral: el chat combinado
-//! de Twitch y YouTube y la información del stream de Twitch.
+//! Panel lateral: el chat combinado de Twitch y YouTube y la información del
+//! stream de cada plataforma conectada (Twitch aquí; YouTube y Kick en `stream_info`).
 
 use super::chat::{self, Chat};
 use super::main_view::MainView;
 use super::twitch::{Twitch, languages, lucide};
 use super::youtube::YouTube;
+use super::kick::Kick;
+use super::stream_info::{KickInfo, YouTubeInfo};
 use super::{AppIcon, palette};
 use crate::config::Platform;
 use crate::i18n::tr;
@@ -78,6 +80,11 @@ pub struct LivePanel {
     chat: Entity<Chat>,
     twitch: Entity<Twitch>,
     youtube: Entity<YouTube>,
+    kick: Entity<Kick>,
+    youtube_info: Entity<YouTubeInfo>,
+    kick_info: Entity<KickInfo>,
+    /// Plataforma cuya información se edita en la pestaña «Información del stream».
+    info_platform: Platform,
     tab: usize,
     target: SendTarget,
     message: Entity<InputState>,
@@ -110,9 +117,12 @@ impl LivePanel {
         chat: Entity<Chat>,
         twitch: Entity<Twitch>,
         youtube: Entity<YouTube>,
+        kick: Entity<Kick>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let youtube_info = cx.new(|cx| YouTubeInfo::new(youtube.clone(), window, cx));
+        let kick_info = cx.new(|cx| KickInfo::new(kick.clone(), window, cx));
         let [message_hint, title_hint, category_hint, tags_hint] = placeholders();
         let message = cx.new(|cx| InputState::new(window, cx).placeholder(message_hint));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(title_hint));
@@ -121,6 +131,7 @@ impl LivePanel {
         let _subs = vec![
             cx.observe(&chat, |_, _, cx| cx.notify()),
             cx.observe(&youtube, |_, _, cx| cx.notify()),
+            cx.observe(&kick, |_, _, cx| cx.notify()),
             cx.observe_in(&twitch, window, |this: &mut Self, twitch, window, cx| {
                 this.sync_form(&twitch, window, cx);
                 cx.notify();
@@ -150,6 +161,10 @@ impl LivePanel {
             chat,
             twitch: twitch.clone(),
             youtube,
+            kick,
+            youtube_info,
+            kick_info,
+            info_platform: Platform::Twitch,
             tab: 0,
             target: SendTarget::All,
             message,
@@ -865,6 +880,42 @@ impl LivePanel {
     }
 }
 
+impl LivePanel {
+    /// La pestaña «Información del stream»: un selector con las plataformas
+    /// conectadas y el formulario de la elegida.
+    fn info_tabs(&self, platforms: &[Platform], cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let selector = h_flex()
+            .flex_none()
+            .gap_1()
+            .px_3()
+            .pt_3()
+            .children(platforms.iter().map(|&p| {
+                let selected = p == self.info_platform;
+                Button::new(("info-platform", p as usize))
+                    .small()
+                    .when(selected, |b| b.primary())
+                    .when(!selected, |b| b.ghost())
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .child(super::platform_logo_sized(p, 14., if selected { theme.primary_foreground } else { theme.muted_foreground }))
+                            .child(p.label()),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.info_platform = p;
+                        cx.notify();
+                    }))
+            }));
+        let form = match self.info_platform {
+            Platform::YouTube => v_flex().flex_1().min_h_0().child(self.youtube_info.clone()),
+            Platform::Kick => v_flex().flex_1().min_h_0().child(self.kick_info.clone()),
+            _ => self.info_tab(cx),
+        };
+        v_flex().flex_1().min_h_0().when(platforms.len() > 1, |el| el.child(selector)).child(form)
+    }
+}
+
 impl Render for LivePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
@@ -874,6 +925,8 @@ impl Render for LivePanel {
         self.sync_placeholders(window, cx);
         let theme = cx.theme().clone();
         let (twitch_on, youtube_on) = (self.twitch.read(cx).user.is_some(), self.youtube.read(cx).channel.is_some());
+        let k = self.kick.read(cx);
+        let (kick_on, kick_expired) = (k.connected(), k.expired);
         let dot = |ok: bool, expired: bool| if expired { palette::warn() } else if ok { palette::ok() } else { theme.muted_foreground };
         let t = self.twitch.read(cx);
         let twitch_dot = dot(t.chat_status == ChatStatus::Connected, t.expired);
@@ -896,6 +949,7 @@ impl Render for LivePanel {
             .child(div().flex_1().min_w_0().text_sm().font_semibold().child("Chat"))
             .when(twitch_on, |el| el.child(platform(Platform::Twitch, twitch_dot)))
             .when(youtube_on, |el| el.child(platform(Platform::YouTube, youtube_dot)))
+            .when(kick_on, |el| el.child(platform(Platform::Kick, dot(!kick_expired, kick_expired))))
             .child(
                 Button::new("chat-panel-close")
                     .ghost()
@@ -904,11 +958,17 @@ impl Render for LivePanel {
                     .tooltip(tr("Ocultar el panel", "Hide the panel"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
             );
-        // La información del stream es de Twitch: sin Twitch sólo queda el chat.
-        if !twitch_on {
+        // La información del stream es de las plataformas conectadas.
+        let info_platforms: Vec<Platform> = [(Platform::Twitch, twitch_on), (Platform::YouTube, youtube_on), (Platform::Kick, kick_on)]
+            .into_iter()
+            .filter_map(|(p, on)| on.then_some(p))
+            .collect();
+        if info_platforms.is_empty() {
             self.tab = 0;
+        } else if !info_platforms.contains(&self.info_platform) {
+            self.info_platform = info_platforms[0];
         }
-        let labels = if twitch_on { vec!["Chat", tr("Información del stream", "Stream info")] } else { vec!["Chat"] };
+        let labels = if info_platforms.is_empty() { vec!["Chat"] } else { vec!["Chat", tr("Información del stream", "Stream info")] };
         let tabs = TabBar::new("chat-panel-tabs")
             .underline()
             .small()
@@ -919,7 +979,7 @@ impl Render for LivePanel {
                 this.tab = *ix;
                 cx.notify();
             }));
-        let body = if self.tab == 0 { self.chat_tab(cx) } else { self.info_tab(cx) };
+        let body = if self.tab == 0 { self.chat_tab(cx) } else { self.info_tabs(&info_platforms, cx) };
         v_flex()
             .w(px(PANEL_WIDTH))
             .flex_none()
@@ -946,7 +1006,7 @@ impl LivePanel {
 mod tests {
     use super::*;
     // `gpui_kit::*` también exporta un `test`: el atributo que genera `gpui_kit::test` debe ser el de Rust.
-    use crate::config::{Config, SourceKind, TwitchAccount, YouTubeAccount};
+    use crate::config::{Config, KickAccount, SourceKind, TwitchAccount, YouTubeAccount};
     use crate::ui::chat::Line;
     use crate::ui::main_view::Shell;
     use crate::ui::settings;
@@ -1390,5 +1450,53 @@ mod tests {
         main.update(cx, |m, cx| m.toggle_chat_panel(cx));
         cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
         assert!(shell.read_with(cx, |s, _| s.chat_panel().is_none()));
+    }
+
+    /// Con Kick conectado, la pestaña de información muestra su formulario
+    /// relleno con lo que tiene el canal.
+    #[gpui_kit::test]
+    fn kick_stream_info_form(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut config = config_with_accounts();
+        config.twitch = None;
+        config.youtube = None;
+        config.kick = Some(KickAccount {
+            user_id: 1,
+            slug: "desi".into(),
+            access_token: "a".into(),
+            refresh_token: "r".into(),
+        });
+        let (handle, shell) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| Shell::new(config, window, cx))
+                })
+            })
+            .expect("open window");
+        cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+        let (main, panel) = shell.read_with(cx, |s, _| (s.main().clone(), s.chat_panel().cloned()));
+        let panel = panel.expect("el panel se muestra con Kick conectado");
+        let kick = main.read_with(cx, |m, _| m.kick.clone());
+        // Sin la app de Kick (tests) la sesión guardada queda caducada, sin red.
+        assert!(kick.read_with(cx, |k, _| k.expired && k.connected()));
+
+        kick.update(cx, |k, cx| k.fake_session(cx));
+        panel.update(cx, |p, cx| p.set_tab(1, cx));
+        cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+        cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+        let info = panel.read_with(cx, |p, _| {
+            assert_eq!(p.info_platform, Platform::Kick);
+            p.kick_info.clone()
+        });
+        let title = info.read_with(cx, |i, _| i.title_input());
+        assert_eq!(title.read_with(cx, |t, _| t.value().to_string()), "Programando en Rust");
+        let (form, picked) = info.read_with(cx, |i, cx| i.form_for_test(cx)).expect("formulario válido");
+        assert_eq!(form.title, "Programando en Rust");
+        assert_eq!(form.tags, vec!["rust".to_string(), "español".to_string()]);
+        // La categoría no cambió: no se reenvía.
+        assert!(form.category_id.is_none() && picked.is_none());
     }
 }

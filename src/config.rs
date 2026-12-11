@@ -1661,6 +1661,10 @@ pub struct Config {
     pub youtube: Option<YouTubeAccount>,
     /// Cliente OAuth de Google con el que se inicia sesión en YouTube.
     pub youtube_client: YouTubeClient,
+    /// Canal de Kick conectado con «Conectar con Kick».
+    pub kick: Option<KickAccount>,
+    /// App de Kick con la que se inicia sesión.
+    pub kick_client: KickClient,
     /// Botones extra del ratón asignados en Ajustes → Ratón. Funcionan aunque
     /// la app esté en segundo plano (con el permiso de Accesibilidad).
     pub mouse_buttons: Vec<MouseBinding>,
@@ -1728,6 +1732,23 @@ impl YouTubeAccount {
     }
 }
 
+/// App de Kick (kick.com → Ajustes → Desarrollador), pegada en Ajustes → Emisión.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KickClient {
+    pub id: String,
+    pub secret: String,
+}
+
+/// Sesión de Kick (OAuth con PKCE). Se guarda con el resto de la configuración.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KickAccount {
+    pub user_id: u64,
+    pub slug: String,
+    pub access_token: String,
+    pub refresh_token: String,
+}
+
 /// Sesión de Twitch (OAuth, flujo de código de dispositivo). Se guarda con el
 /// resto de la configuración, que ya tiene permisos 600.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1781,6 +1802,8 @@ impl Default for Config {
             twitch: None,
             youtube: None,
             youtube_client: YouTubeClient::default(),
+            kick: None,
+            kick_client: KickClient::default(),
             mouse_buttons: Vec::new(),
             check_updates: true,
             // Un perfil nuevo no tiene novedades que contar.

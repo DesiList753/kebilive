@@ -4,6 +4,7 @@
 pub mod api;
 pub mod chat;
 pub mod emojis;
+pub mod info;
 pub mod pkce;
 
 use crate::config::YouTubeClient;

@@ -374,7 +374,17 @@ impl YouTube {
         });
     }
 
-    fn api_error(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
+    /// El cliente de la API mientras la sesión sigue abierta.
+    pub fn client(&self) -> Option<Arc<api::Client>> {
+        self.client.clone().filter(|_| !self.expired)
+    }
+
+    /// Aviso tras guardar la información del directo.
+    pub(super) fn notify_saved(&self, cx: &mut App) {
+        self.toast(Notification::success(tr("Información del stream actualizada", "Stream info updated")).title("YouTube"), cx);
+    }
+
+    pub(super) fn api_error(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
         self.sync_tokens(cx);
         if api::needs_login(&error) {
             self.expire(cx);
