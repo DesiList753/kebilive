@@ -1254,7 +1254,8 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let config = config_with_accounts();
+        let mut config = config_with_accounts();
+        config.ui.alert_moderators = vec!["pheralb".into()];
         let (handle, shell) = cx
             .update(|cx| {
                 gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {

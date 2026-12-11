@@ -66,6 +66,7 @@ When more than one platform is connected, the **Stream info** tab shows a button
 - Click a message to show it on stream, with its author's picture and emojis. Click it again (or its ✕ in the preview) to hide it.
 - The **Chat** source shows the latest Twitch, YouTube and Kick messages on the canvas, in one of several styles (bubbles, panel, transparent, light) with adjustable text, colors and spacing. Without a live chat, the preview shows sample messages that never go out on stream.
 - Messages removed by moderators disappear from the canvas too.
+- Add your trusted moderators in **Settings → Stream → Chat**. When one of them mentions your channel (`@your_channel`), the message is highlighted and stays pinned above the chat until you see it.
 
 ## Effects and sources
 

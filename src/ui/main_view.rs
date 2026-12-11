@@ -321,6 +321,8 @@ impl MainView {
         };
         this.engine.set_preview_canvases(this.shown_canvases());
         this.apply_mouse_buttons(cx);
+        let rule = this.alert_rule();
+        this.chat.update(cx, |c, cx| c.set_alert_rule(rule, cx));
         this
     }
 
@@ -813,7 +815,17 @@ impl MainView {
 
     pub fn settings_changed(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
+        // Diferido: quien cambia algo puede estar dentro del chat (sería un doble préstamo).
+        let (chat, rule) = (self.chat.clone(), self.alert_rule());
+        cx.defer(move |cx| chat.update(cx, |c, cx| c.set_alert_rule(rule, cx)));
         cx.notify();
+    }
+
+    /// Avisos de moderadores: los elegidos en Ajustes, mencionando cualquiera de las cuentas.
+    pub fn alert_rule(&self) -> super::chat::AlertRule {
+        let c = &self.config;
+        let channels = c.twitch.iter().map(|t| t.login.clone()).chain(c.kick.iter().map(|k| k.slug.clone()));
+        super::chat::AlertRule::new(&c.ui.alert_moderators, channels)
     }
 
     pub fn save_now(&mut self) {

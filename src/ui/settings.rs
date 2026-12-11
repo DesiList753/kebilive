@@ -37,6 +37,8 @@ pub struct SettingsView {
     bitrate: Entity<InputState>,
     vertical_bitrate: Entity<InputState>,
     record_dir: Entity<InputState>,
+    /// Moderadores de confianza para los avisos del chat, separados por comas.
+    alert_moderators: Entity<InputState>,
     /// Cliente OAuth de YouTube: Client ID y secreto.
     youtube_client: [Entity<InputState>; 2],
     /// App de Kick: Client ID y secreto.
@@ -274,6 +276,22 @@ impl SettingsView {
                 }
             }
         }));
+        let alert_moderators = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(config.ui.alert_moderators.join(", "))
+                .placeholder(tr("nombre1, nombre2", "name1, name2"))
+        });
+        subs.push(cx.subscribe(&alert_moderators, |this: &mut Self, state, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                let names = parse_names(&state.read(cx).value());
+                this.main.update(cx, |m, cx| {
+                    if m.config.ui.alert_moderators != names {
+                        m.config.ui.alert_moderators = names;
+                        m.settings_changed(cx);
+                    }
+                });
+            }
+        }));
         let saved = &config.youtube_client;
         let set_id: fn(&mut YouTubeClient, String) = |c, v| c.id = v;
         let set_secret: fn(&mut YouTubeClient, String) = |c, v| c.secret = v;
@@ -326,6 +344,7 @@ impl SettingsView {
             bitrate,
             vertical_bitrate,
             record_dir,
+            alert_moderators,
             youtube_client,
             kick_client,
             english: crate::i18n::is_english(),
@@ -532,6 +551,17 @@ fn choice<T: Clone + PartialEq + 'static>(
 }
 
 /// Título de un grupo de ajustes, en mayúsculas sobre su tarjeta.
+/// Nombres separados por comas o espacios, sin @ ni repetidos.
+fn parse_names(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in text.split([',', ' ', ';']).map(|n| n.trim().trim_start_matches('@').to_string()) {
+        if !name.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 fn group_title(title: &'static str, cx: &App) -> Div {
     div().px_1().text_xs().font_semibold().text_color(cx.theme().muted_foreground).child(title.to_uppercase())
 }
@@ -840,6 +870,19 @@ impl SettingsView {
                     cx,
                 )),
             )
+            .child(group(
+                tr("Chat", "Chat"),
+                [row_stacked(
+                    tr("Moderadores de confianza", "Trusted moderators"),
+                    Some(tr(
+                        "Si mencionan a tu cuenta (@tu_canal), el mensaje se destaca y queda fijado sobre el chat.",
+                        "If they mention your account (@your_channel), the message is highlighted and pinned above the chat.",
+                    )),
+                    Input::new(&self.alert_moderators).small(),
+                    cx,
+                )],
+                cx,
+            ))
     }
 
     /// Fila de un destino: logo, nombre, lienzo, estado e interruptor. Al pulsarla

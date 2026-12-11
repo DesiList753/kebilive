@@ -1783,6 +1783,9 @@ pub struct UiSettings {
     pub hidden_canvases: Vec<Canvas>,
     /// Idioma de la interfaz.
     pub language: crate::i18n::Language,
+    /// Moderadores de confianza: si mencionan al canal (@tu_cuenta), su mensaje se
+    /// destaca y queda fijado sobre el chat.
+    pub alert_moderators: Vec<String>,
 }
 
 impl Default for Config {

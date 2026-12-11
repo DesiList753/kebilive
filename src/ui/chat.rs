@@ -25,10 +25,6 @@ pub(super) const EVENT_BATCH: usize = 64;
 /// Mensajes de cada plataforma que reciben las fuentes «Chat»: más de los que caben.
 const FEED_LINES: usize = 50;
 
-/// Cuando este moderador menciona al canal, quiere avisar de algo: su mensaje se
-/// destaca y queda fijado si deja de verse.
-const MODERATOR: &str = "pheralb";
-const MENTION: &str = "@midudev";
 /// Lo que tarda en quitarse solo un aviso fijado, desde que llega.
 pub const ALERT_TIME: Duration = Duration::from_secs(120);
 
@@ -95,14 +91,33 @@ pub struct Message {
     pub avatar: Option<String>,
 }
 
-impl Message {
-    /// Aviso del moderador al canal.
-    pub fn is_alert(&self) -> bool {
-        self.name.trim_start_matches('@').eq_ignore_ascii_case(MODERATOR)
-            && self
+/// Avisos de moderadores: cuando uno de confianza menciona al canal, quiere
+/// avisar de algo. Su mensaje se destaca y queda fijado si deja de verse.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AlertRule {
+    /// Moderadores de confianza, en minúsculas y sin `@` (`UiSettings::alert_moderators`).
+    pub moderators: Vec<String>,
+    /// Las menciones del canal propio, en minúsculas y con `@` (`@login` de cada cuenta).
+    pub mentions: Vec<String>,
+}
+
+impl AlertRule {
+    pub fn new(moderators: &[String], channels: impl IntoIterator<Item = String>) -> Self {
+        let clean = |name: &str| name.trim().trim_start_matches('@').to_lowercase();
+        let mut mentions: Vec<String> =
+            channels.into_iter().map(|c| clean(&c)).filter(|c| !c.is_empty()).map(|c| format!("@{c}")).collect();
+        mentions.dedup();
+        Self { moderators: moderators.iter().map(|m| clean(m)).filter(|m| !m.is_empty()).collect(), mentions }
+    }
+
+    pub fn matches(&self, message: &Message) -> bool {
+        let name = message.name.trim_start_matches('@').to_lowercase();
+        let author = message.author.to_lowercase();
+        self.moderators.iter().any(|m| *m == name || *m == author)
+            && message
                 .text
-                .split(|c: char| !(c.is_alphanumeric() || c == '@' || c == '_'))
-                .any(|word| word.eq_ignore_ascii_case(MENTION))
+                .split(|c: char| !(c.is_alphanumeric() || c == '@' || c == '_' || c == '-'))
+                .any(|word| self.mentions.iter().any(|mention| word.eq_ignore_ascii_case(mention)))
     }
 }
 
@@ -149,6 +164,7 @@ pub struct Chat {
     twitch_badges: bool,
     /// Alertas para las fuentes «Alertas de Twitch».
     twitch_alerts: twitch_alerts::AlertQueue,
+    alert_rule: AlertRule,
 }
 
 impl Chat {
@@ -167,6 +183,16 @@ impl Chat {
             zoom: ui.chat_zoom,
             twitch_badges: ui.twitch_badges,
             twitch_alerts: Default::default(),
+            alert_rule: AlertRule::default(),
+        }
+    }
+
+    /// Quién puede fijar avisos y con qué mención (ver `AlertRule`).
+    pub fn set_alert_rule(&mut self, rule: AlertRule, cx: &mut Context<Self>) {
+        if self.alert_rule != rule {
+            self.alert_rule = rule;
+            self.scroller.update(cx, |s, cx| s.remeasure(cx));
+            cx.notify();
         }
     }
 
@@ -212,7 +238,7 @@ impl Chat {
             let key = self.next_key;
             self.next_key += 1;
             if let Line::Message(message) = &line
-                && message.is_alert()
+                && self.alert_rule.matches(message)
             {
                 self.alerts.push((key, message.clone()));
                 cx.spawn(async move |this, cx| {
@@ -710,7 +736,7 @@ pub fn chat_line(chat: &Chat, line: &ChatLine, twitch: &Twitch, handle: WeakEnti
     let paid = message.super_chat.as_ref().filter(|_| !line.deleted);
     // Los avisos del moderador y los mensajes especiales van sobre un fondo de su color.
     let tint: Option<Hsla> = match label {
-        _ if !line.deleted && message.is_alert() => Some(palette::warn()),
+        _ if !line.deleted && chat.alert_rule.matches(message) => Some(palette::warn()),
         label => label.map(|label| rgb(label.color).into()),
     };
     let key = line.key;
@@ -897,15 +923,18 @@ mod tests {
     }
 
     #[test]
-    fn alerts_are_mentions_from_the_moderator() {
-        let alert = |name: &str, text: &str| {
-            Message { name: name.into(), text: text.into(), ..message(vec![], None) }.is_alert()
-        };
-        assert!(alert("pheralb", "@midudev no se te oye"));
-        assert!(alert("@Pheralb", "oye, @MiduDev: el micro"));
-        assert!(!alert("pheralb", "hola midudev"));
-        assert!(!alert("pheralb", "mirad @midudev_fan"));
-        assert!(!alert("otro", "@midudev hola"));
+    fn alerts_are_mentions_from_trusted_moderators() {
+        let rule = AlertRule::new(&["@Ana_Mod".into(), " ".into()], ["Desi".to_string(), "desi_kick".to_string(), String::new()]);
+        assert_eq!(rule.mentions, ["@desi", "@desi_kick"]);
+        let alert = |name: &str, text: &str| rule.matches(&Message { name: name.into(), text: text.into(), ..message(vec![], None) });
+        assert!(alert("ana_mod", "@desi no se te oye"));
+        assert!(alert("@ANA_MOD", "oye, @Desi_Kick: el micro"));
+        assert!(!alert("ana_mod", "hola desi"));
+        assert!(!alert("ana_mod", "mirad @desi_fan"));
+        assert!(!alert("otro", "@desi hola"));
+        // Sin moderadores elegidos no hay avisos.
+        let none = AlertRule::new(&[], ["desi".to_string()]);
+        assert!(!none.matches(&Message { name: "ana_mod".into(), text: "@desi".into(), ..message(vec![], None) }));
     }
 
     #[test]
