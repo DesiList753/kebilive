@@ -1,8 +1,12 @@
 name: Windows release
 
-# Al publicarse una release se compila aquí y se le añaden el instalador, el zip
-# y sus SHA-256 (no llevan firma, así que no hay ninguna clave que guardar). A
-# mano (Run workflow) se añaden a una versión ya publicada o se reintenta.
+# Al publicarse una release se compila aquí y se le añaden el instalador, el zip,
+# sus SHA-256 y la firma del instalador (.sig), sin la que la app no se
+# actualiza. A mano (Run workflow) se añaden a una versión ya publicada o se
+# reintenta.
+#
+# La firma necesita el secreto KEBILIVE_UPDATE_KEY (la clave de
+# scripts/sign-update.mjs; su pública está en resources/update.pub).
 #
 # Necesita el secreto KEBILIVE_TWITCH_CLIENT_ID (el mismo de .env.local); los de
 # YouTube (KEBILIVE_YOUTUBE_CLIENT_ID y KEBILIVE_YOUTUBE_CLIENT_SECRET) y los de Kick
@@ -54,6 +58,17 @@ jobs:
             echo "::error::No se hizo el instalador"
             exit 1
           fi
+
+      - name: Sign the installer
+        shell: bash
+        env:
+          KEBILIVE_UPDATE_KEY: ${{ secrets.KEBILIVE_UPDATE_KEY }}
+        run: |
+          if [ -z "$KEBILIVE_UPDATE_KEY" ]; then
+            echo "::error::Falta el secreto KEBILIVE_UPDATE_KEY: sin firma, las copias instaladas no se actualizan"
+            exit 1
+          fi
+          node scripts/sign-update.mjs dist/KebiLive-*-windows-x64-setup.exe "$TAG"
 
       - name: Upload to the release
         shell: bash

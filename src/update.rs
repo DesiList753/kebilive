@@ -2,7 +2,8 @@
 //! avisa si hay una más nueva, con sus novedades.
 //!
 //! La copia instalada se actualiza sola: baja el instalador de la release por
-//! HTTPS, comprueba que coincide con el SHA-256 publicado junto a él y, al
+//! HTTPS, comprueba que coincide con el SHA-256 publicado junto a él y que
+//! viene firmado con la clave de KebiLive (Ed25519, `resources/update.pub`) y, al
 //! cerrar la app, lo ejecuta en silencio y vuelve a abrir KebiLive. Es lo mismo
 //! que bajarlo a mano de la página de la release. Una copia sin instalar (el
 //! zip) no se toca: su botón abre esa página.
@@ -14,6 +15,9 @@ use std::path::{Path, PathBuf};
 
 /// Repositorio de GitHub del que salen las versiones.
 pub const REPO: &str = "DesiList753/kebilive";
+
+/// Clave pública con la que se firman los instaladores (`scripts/sign-update.mjs`).
+const UPDATE_KEY: &str = include_str!("../resources/update.pub");
 
 /// Tope de la descarga del instalador.
 const MAX_DOWNLOAD: usize = 256 * 1024 * 1024;
@@ -81,6 +85,7 @@ pub struct Release {
     pub page: String,
     setup_url: String,
     sha256_url: String,
+    signature_url: String,
 }
 
 impl Release {
@@ -93,6 +98,7 @@ impl Release {
             page: format!("https://github.com/{REPO}/releases/tag/v{version}"),
             setup_url: String::new(),
             sha256_url: String::new(),
+            signature_url: String::new(),
         }
     }
 }
@@ -146,6 +152,8 @@ fn newer_release(release: GitHubRelease, current: &Version) -> Result<Option<Rel
     Ok(Some(Release {
         setup_url: asset(&setup_name).ok_or_else(missing)?,
         sha256_url: asset(&format!("{setup_name}.sha256")).ok_or_else(missing)?,
+        // Sin firma no se instala: podría no venir de KebiLive.
+        signature_url: asset(&format!("{setup_name}.sig")).ok_or_else(missing)?,
         notes: release.body.unwrap_or_default().trim().to_string(),
         page: release.html_url,
         version,
@@ -263,6 +271,15 @@ pub fn prepare(release: &Release, _app: &Path, progress: &mut dyn FnMut(usize, O
         "{}",
         tr("La descarga no coincide con su SHA-256", "The download doesn't match its SHA-256")
     );
+    let signature = http::download(&release.signature_url)?;
+    ensure!(
+        verify(UPDATE_KEY, &release.version, &sha256_hex(&setup), &String::from_utf8_lossy(&signature)),
+        "{}",
+        tr(
+            "La versión nueva no está firmada por KebiLive: no se instala",
+            "The new version isn't signed by KebiLive: it won't be installed"
+        )
+    );
     let stage = staging_dir()?;
     let _ = std::fs::remove_dir_all(&stage);
     std::fs::create_dir_all(&stage)?;
@@ -307,6 +324,26 @@ pub fn clean_leftovers(_: &Path) {
     if let Ok(stage) = staging_dir() {
         let _ = std::fs::remove_dir_all(stage);
     }
+}
+
+/// Lo que se firma de cada instalador (igual que en `scripts/sign-update.mjs`).
+fn signed_message(version: &Version, sha256: &str) -> String {
+    format!("kebilive-update\n{version}\n{}", sha256.to_ascii_lowercase())
+}
+
+/// La firma (hex) es de `public_key` (hex) sobre esta versión y este SHA-256.
+fn verify(public_key: &str, version: &Version, sha256: &str, signature: &str) -> bool {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let bytes = |hex: &str| -> Option<Vec<u8>> {
+        let hex = hex.trim();
+        (hex.len() % 2 == 0)
+            .then(|| (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect())
+            .flatten()
+    };
+    let (Some(key), Some(signature)) = (bytes(public_key), bytes(signature)) else { return false };
+    let (Ok(key), Ok(signature)) = (<[u8; 32]>::try_from(key), <[u8; 64]>::try_from(signature)) else { return false };
+    let Ok(key) = VerifyingKey::from_bytes(&key) else { return false };
+    key.verify_strict(signed_message(version, sha256).as_bytes(), &Signature::from_bytes(&signature)).is_ok()
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -355,7 +392,7 @@ mod tests {
     fn picks_newer_releases_with_their_installer() {
         let name = setup_file(&v("0.4.0"));
         assert_eq!(name, "KebiLive-0.4.0-windows-x64-setup.exe");
-        let files = [name.clone(), format!("{name}.sha256")];
+        let files = [name.clone(), format!("{name}.sha256"), format!("{name}.sig")];
         let zip: Vec<&str> = files.iter().map(String::as_str).collect();
         let release = newer_release(github("v0.4.0", &zip), &v("0.3.0")).unwrap().unwrap();
         assert_eq!(release.version, v("0.4.0"));
@@ -367,9 +404,40 @@ mod tests {
         assert!(newer_release(github("v0.4.0", &zip), &v("0.4.0")).unwrap().is_none(), "la misma");
         assert!(newer_release(github("v0.4.0", &zip), &v("0.5.0")).unwrap().is_none(), "una anterior");
         assert!(newer_release(github("v0.4.0", &zip[..1]), &v("0.3.0")).is_err(), "sin su SHA-256");
+        assert!(newer_release(github("v0.4.0", &zip[..2]), &v("0.3.0")).is_err(), "sin su firma");
         let mut pre = github("v0.4.0", &zip);
         pre.prerelease = true;
         assert!(newer_release(pre, &v("0.3.0")).unwrap().is_none(), "las betas no se ofrecen");
+    }
+
+    #[test]
+    fn only_signed_installers_pass() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let public: String = key.verifying_key().as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        let sha = sha256_hex(b"instalador");
+        let sign = |version: &str, sha: &str| -> String {
+            key.sign(signed_message(&v(version), sha).as_bytes()).to_bytes().iter().map(|b| format!("{b:02x}")).collect()
+        };
+        let good = sign("0.6.0", &sha);
+        assert!(verify(&public, &v("0.6.0"), &sha, &format!("{good}\n")));
+        assert!(verify(&public, &v("0.6.0"), &sha.to_uppercase(), &good), "el hex en mayúsculas vale");
+        assert!(!verify(&public, &v("0.6.1"), &sha, &good), "firma de otra versión");
+        assert!(!verify(&public, &v("0.6.0"), &sha256_hex(b"otro"), &good), "otro instalador");
+        let other: String = SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        assert!(!verify(&other, &v("0.6.0"), &sha, &good), "otra clave");
+        assert!(!verify(&public, &v("0.6.0"), &sha, "zz"), "basura");
+        // Hecha con scripts/sign-update.mjs y la misma clave de prueba ([7; 32]).
+        let from_script = "3324765e8c39af54f678e5585a603cbba54b0e2443a8b8863b2b20144871a335\
+                           c320c4b1145d2beb8f323b64601e73f6280f0068f88cd18131f3b9000c20d701";
+        assert!(verify(&public, &v("0.6.0"), &sha, from_script), "el script y la app firman lo mismo");
+        // La clave compilada es una clave Ed25519 válida.
+        assert!(bytes_ok(UPDATE_KEY));
+    }
+
+    fn bytes_ok(hex: &str) -> bool {
+        let hex = hex.trim();
+        hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit())
     }
 
     #[test]
@@ -379,7 +447,8 @@ mod tests {
             r#"{{"tag_name":"v0.3.0","html_url":"https://github.com/midudev/midulive/releases/tag/v0.3.0",
             "draft":false,"prerelease":false,"body":null,"assets":[
             {{"name":"{zip}","browser_download_url":"https://x/z"}},
-            {{"name":"{zip}.sha256","browser_download_url":"https://x/s"}}]}}"#
+            {{"name":"{zip}.sha256","browser_download_url":"https://x/s"}},
+            {{"name":"{zip}.sig","browser_download_url":"https://x/g"}}]}}"#
         );
         let release: GitHubRelease = serde_json::from_str(&json).unwrap();
         assert_eq!(newer_release(release, &v("0.2.0")).unwrap().unwrap().notes, "");
