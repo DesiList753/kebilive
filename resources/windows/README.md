@@ -1,6 +1,6 @@
 # Recursos de Windows
 
-- `AppIcon.ico`: el icono del `.exe` (lo incrusta `build.rs`). Lo genera `scripts/make-icon.py`.
+- `AppIcon.ico`: el icono del `.exe` (lo incrusta `build.rs`). Lo genera `scripts/make-icon.sh` con las capas de Kebi, la mascota (`resources/brand/kebi`).
 - `selfie_segmentation_landscape.onnx`: el modelo que recorta a la persona para quitar el fondo de la cámara
   (`crates/platform-windows/src/segment.rs`).
 

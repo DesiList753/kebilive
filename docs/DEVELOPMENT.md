@@ -7,7 +7,7 @@ cargo run --release                       # run
 cargo test                                # tests, including UI tests in a headless window (run them in debug)
 cargo test -p kebilive-platform-windows   # tests of the Windows layer (capture, encoders, WebView2…)
 ./scripts/package-windows.sh              # dist/: the installer (needs Inno Setup 6), the zip and their SHA-256
-./scripts/make-icon.py                    # regenerate the pixel-art icon (resources/windows/AppIcon.ico)
+./scripts/make-icon.sh                    # regenerate the icon from the Kebi layers (needs Node and Edge)
 ./scripts/licenses.sh                     # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
 ```
 
