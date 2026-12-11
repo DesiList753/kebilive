@@ -261,6 +261,46 @@ impl Kick {
         .detach();
     }
 
+    /// Se puede escribir en el chat: hay sesión y ya se sabe el canal.
+    pub fn can_write(&self) -> bool {
+        self.client().is_some() && self.channel.is_some()
+    }
+
+    /// Escribe en el chat de Kick. Aparece cuando lo reparte el chat, como los demás.
+    pub fn send_message(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return false;
+        }
+        let (Some(client), Some(channel)) = (self.client(), self.channel.as_ref()) else {
+            let error = tr("Kick: conecta la cuenta para escribir en el chat", "Kick: connect the account to write in the chat");
+            self.chat.update(cx, |c, cx| c.push(Line::Error(error.into()), cx));
+            return false;
+        };
+        let user_id = channel.user_id;
+        let session = self.session;
+        cx.spawn(async move |this, cx| {
+            let result = blocking(move || client.send_chat(user_id, &text)).await;
+            this.update(cx, |this, cx| {
+                if this.session != session {
+                    return;
+                }
+                this.sync_tokens(cx);
+                if let Err(e) = result {
+                    log::warn!("Kick: no se pudo enviar al chat: {e:#}");
+                    let line = Line::Error(format!("Kick: {e:#}"));
+                    this.chat.update(cx, |c, cx| c.push(line, cx));
+                    if api::needs_login(&e) {
+                        this.api_error(e, cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+        true
+    }
+
     pub fn search_categories(&self, query: String) -> Option<impl Future<Output = anyhow::Result<Vec<api::Category>>> + use<>> {
         let client = self.client()?;
         Some(blocking(move || client.search_categories(&query)))

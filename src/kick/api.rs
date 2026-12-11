@@ -21,7 +21,7 @@ const TOKEN: &str = "https://id.kick.com/oauth/token";
 const REVOKE: &str = "https://id.kick.com/oauth/revoke";
 const API: &str = "https://api.kick.com/public";
 /// Leer la cuenta y el canal, cambiar la información del directo y leer la clave de emisión.
-pub const SCOPES: &str = "user:read channel:read channel:write streamkey:read";
+pub const SCOPES: &str = "user:read channel:read channel:write streamkey:read chat:write";
 /// Kick exige que la URL de vuelta sea exactamente una de las de la app: el
 /// puerto es fijo y hay que registrar `REDIRECT_URI` tal cual.
 pub const REDIRECT_PORT: u16 = 47615;
@@ -406,6 +406,17 @@ impl Client {
         Ok(())
     }
 
+    /// Escribe en el chat del canal como la cuenta conectada. El mensaje llega
+    /// después por el lector del chat, como los demás.
+    pub fn send_chat(&self, broadcaster_user_id: u64, text: &str) -> Result<()> {
+        let body = chat_body(broadcaster_user_id, text);
+        let data = self.call("POST", "/v1/chat", Some(&body))?;
+        if data["data"]["is_sent"].as_bool() == Some(false) {
+            bail!("{}", tr("Kick no ha publicado el mensaje", "Kick didn't post the message"));
+        }
+        Ok(())
+    }
+
     /// Categorías cuyo nombre contiene `query`.
     pub fn search_categories(&self, query: &str) -> Result<Vec<Category>> {
         let query = query.trim();
@@ -423,6 +434,14 @@ impl Client {
             Err(e) => Err(e),
         }
     }
+}
+
+/// Kick corta en 500 caracteres.
+pub const CHAT_MAX: usize = 500;
+
+fn chat_body(broadcaster_user_id: u64, text: &str) -> Value {
+    let content: String = text.trim().chars().take(CHAT_MAX).collect();
+    json!({ "broadcaster_user_id": broadcaster_user_id, "content": content, "type": "user" })
 }
 
 fn parse_channel(data: &Value) -> Option<Channel> {
@@ -476,6 +495,15 @@ fn update_body(info: &StreamInfo) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_body_is_trimmed_and_capped() {
+        let body = chat_body(7, &format!("  {}  ", "a".repeat(600)));
+        assert_eq!(body["broadcaster_user_id"], 7);
+        assert_eq!(body["type"], "user");
+        assert_eq!(body["content"].as_str().unwrap().len(), CHAT_MAX);
+        assert!(SCOPES.split(' ').any(|s| s == "chat:write"));
+    }
 
     #[test]
     fn lee_el_canal() {

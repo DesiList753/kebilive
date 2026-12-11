@@ -43,21 +43,23 @@ pub fn toggle_button(selected: bool) -> Button {
         .tooltip(tr("Panel de chat e información del stream", "Chat and stream info panel"))
 }
 
-/// A qué chats se envía lo que se escribe (si están los dos conectados).
+/// A qué chats se envía lo que se escribe (si hay más de uno conectado).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendTarget {
     All,
-    Twitch,
-    YouTube,
+    Only(Platform),
 }
 
 impl SendTarget {
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            SendTarget::All => tr("Twitch y YouTube", "Twitch and YouTube"),
-            SendTarget::Twitch => tr("Sólo Twitch", "Twitch only"),
-            SendTarget::YouTube => tr("Sólo YouTube", "YouTube only"),
+            SendTarget::All => tr("Todos los chats", "All chats").into(),
+            SendTarget::Only(platform) => trf!("Sólo {}", "{} only", platform.label()),
         }
+    }
+
+    fn includes(self, platform: Platform) -> bool {
+        self == SendTarget::All || self == SendTarget::Only(platform)
     }
 }
 
@@ -223,21 +225,27 @@ impl LivePanel {
     }
 
     /// (Twitch, YouTube): chats conectados a los que se puede escribir.
-    fn available(&self, cx: &App) -> (bool, bool) {
+    fn available(&self, cx: &App) -> Vec<Platform> {
         let t = self.twitch.read(cx);
         let y = self.youtube.read(cx);
-        (t.user.is_some() && !t.expired, y.channel.is_some() && !y.expired)
+        let k = self.kick.read(cx);
+        [
+            (Platform::Twitch, t.user.is_some() && !t.expired),
+            (Platform::YouTube, y.channel.is_some() && !y.expired),
+            (Platform::Kick, k.can_write()),
+        ]
+        .into_iter()
+        .filter_map(|(platform, on)| on.then_some(platform))
+        .collect()
     }
 
-    /// (Twitch, YouTube): a dónde va el próximo mensaje según el selector.
-    fn targets(&self, cx: &App) -> (bool, bool) {
-        let (twitch, youtube) = self.available(cx);
+    /// A qué chats va el próximo mensaje según el selector.
+    fn targets(&self, cx: &App) -> Vec<Platform> {
+        let available = self.available(cx);
         match self.target {
-            SendTarget::All => (twitch, youtube),
-            SendTarget::Twitch if twitch => (true, false),
-            SendTarget::YouTube if youtube => (false, true),
-            // El elegido ya no está conectado: se usa el que quede.
-            _ => (twitch, youtube),
+            SendTarget::Only(platform) if available.contains(&platform) => vec![platform],
+            // Todos, o el elegido ya no está conectado: los que queden.
+            _ => available,
         }
     }
 
@@ -246,19 +254,22 @@ impl LivePanel {
         if text.trim().is_empty() {
             return;
         }
-        let (to_twitch, to_youtube) = self.targets(cx);
+        let targets = self.targets(cx);
         let command = text.trim_start().starts_with('/');
         let mut sent = false;
-        if to_twitch {
+        if targets.contains(&Platform::Twitch) {
             sent |= self.twitch.update(cx, |t, cx| t.send_chat(&text, cx));
         } else if command {
             self.chat.update(cx, |c, cx| c.push(chat::Line::Error(tr("Los comandos sólo funcionan en el chat de Twitch", "Commands only work in the Twitch chat").into()), cx));
         }
-        if to_youtube && !command {
+        if targets.contains(&Platform::YouTube) && !command {
             sent |= self.youtube.update(cx, |y, cx| y.send_message(&text, cx));
         }
-        if !to_twitch && !to_youtube {
-            self.chat.update(cx, |c, cx| c.push(chat::Line::Error(tr("Conecta Twitch o YouTube para escribir en el chat", "Connect Twitch or YouTube to write in the chat").into()), cx));
+        if targets.contains(&Platform::Kick) && !command {
+            sent |= self.kick.update(cx, |k, cx| k.send_message(&text, cx));
+        }
+        if targets.is_empty() {
+            self.chat.update(cx, |c, cx| c.push(chat::Line::Error(tr("Conecta Twitch, YouTube o Kick para escribir en el chat", "Connect Twitch, YouTube or Kick to write in the chat").into()), cx));
         }
         if sent {
             self.message.update(cx, |s, cx| s.set_value("", window, cx));
@@ -418,9 +429,10 @@ impl LivePanel {
             .collect();
         let rows = alert_rows.clone();
         let scroller_state = c.scroller.clone();
-        let (twitch_ok, youtube_ok) = self.available(cx);
-        let writable = (twitch_ok && self.twitch.read(cx).chat_status == ChatStatus::Connected)
-            || (youtube_ok && self.youtube.read(cx).is_live());
+        let available = self.available(cx);
+        let writable = (available.contains(&Platform::Twitch) && self.twitch.read(cx).chat_status == ChatStatus::Connected)
+            || (available.contains(&Platform::YouTube) && self.youtube.read(cx).is_live())
+            || available.contains(&Platform::Kick);
         let (weak_chat, weak_twitch) = (self.chat.downgrade(), self.twitch.downgrade());
         let scroller = MessageScroller::new("live-chat", scroller_state, move |ix, _, cx| {
             let (Some(chat), Some(twitch)) = (weak_chat.upgrade(), weak_twitch.upgrade()) else {
@@ -561,19 +573,23 @@ impl LivePanel {
             )
     }
 
-    /// Selector de destino del mensaje, sólo con Twitch y YouTube conectados a la vez.
+    /// Selector de destino del mensaje, sólo con más de un chat conectado.
     fn target_selector(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (twitch, youtube) = self.available(cx);
-        if !(twitch && youtube) {
+        let available = self.available(cx);
+        if available.len() < 2 {
             return None;
         }
         let muted = cx.theme().muted_foreground;
-        let logos = h_flex()
-            .gap_0p5()
-            .when(self.target != SendTarget::YouTube, |el| el.child(super::platform_logo_sized(Platform::Twitch, 14., muted)))
-            .when(self.target != SendTarget::Twitch, |el| el.child(super::platform_logo_sized(Platform::YouTube, 14., muted)));
+        // Si el elegido se ha desconectado, se envía a todos: se ven todos.
+        let target = match self.target {
+            SendTarget::Only(platform) if !available.contains(&platform) => SendTarget::All,
+            target => target,
+        };
+        let logos = h_flex().gap_0p5().children(
+            available.iter().filter(|p| target.includes(**p)).map(|p| super::platform_logo_sized(*p, 14., muted)),
+        );
         let weak = cx.entity().downgrade();
-        let current = self.target;
+        let current = target;
         Some(
             Button::new("chat-target")
                 .ghost()
@@ -581,7 +597,8 @@ impl LivePanel {
                 .child(logos)
                 .tooltip(trf!("Enviar a: {}", "Send to: {}", current.label()))
                 .dropdown_menu(move |mut menu, _, _| {
-                    for target in [SendTarget::All, SendTarget::Twitch, SendTarget::YouTube] {
+                    let targets = std::iter::once(SendTarget::All).chain(available.iter().map(|p| SendTarget::Only(*p)));
+                    for target in targets {
                         let weak = weak.clone();
                         menu = menu.item(PopupMenuItem::new(target.label()).checked(target == current).on_click(move |_, _, cx| {
                             weak.update(cx, |this, cx| {
@@ -1380,7 +1397,16 @@ mod tests {
             assert!(feed.iter().all(|m| m.content.key != deleted) && feed.is_sorted_by_key(|m| m.content.key));
         });
         // Los dos conectados: aparece el selector de destino.
-        assert!(panel.read_with(cx, |p, cx| p.available(cx) == (true, true)));
+        assert!(panel.read_with(cx, |p, cx| p.available(cx) == [Platform::Twitch, Platform::YouTube]));
+        // Con Kick también se puede escribir allí; elegir sólo uno manda sólo a ese.
+        let kick = main.read_with(cx, |m, _| m.kick.clone());
+        kick.update(cx, |k, cx| k.fake_session(cx));
+        panel.update(cx, |p, cx| {
+            assert_eq!(p.available(cx), [Platform::Twitch, Platform::YouTube, Platform::Kick]);
+            p.target = SendTarget::Only(Platform::Kick);
+            assert_eq!(p.targets(cx), [Platform::Kick]);
+            p.target = SendTarget::All;
+        });
 
         // Mostrar un mensaje en el directo añade la fuente «Chat individual» a la escena.
         let key = chat.read_with(cx, |c, _| c.lines()[1].key);
