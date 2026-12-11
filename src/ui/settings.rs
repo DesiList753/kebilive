@@ -37,6 +37,8 @@ pub struct SettingsView {
     bitrate: Entity<InputState>,
     vertical_bitrate: Entity<InputState>,
     record_dir: Entity<InputState>,
+    /// Las GPU del equipo, para elegir con cuál componer.
+    gpus: Vec<String>,
     /// Moderadores de confianza para los avisos del chat, separados por comas.
     alert_moderators: Entity<InputState>,
     /// Cliente OAuth de YouTube: Client ID y secreto.
@@ -345,6 +347,7 @@ impl SettingsView {
             vertical_bitrate,
             record_dir,
             alert_moderators,
+            gpus: ::platform::d3d::adapters().into_iter().map(|a| a.name).collect(),
             youtube_client,
             kick_client,
             english: crate::i18n::is_english(),
@@ -596,6 +599,19 @@ fn row(label: impl Into<SharedString>, hint: Option<&'static str>, control: impl
 /// Fila de un ajuste con un control ancho (una ruta, por ejemplo): va debajo del nombre.
 fn row_stacked(label: impl Into<SharedString>, hint: Option<&'static str>, control: impl IntoElement, cx: &App) -> AnyElement {
     v_flex().gap_2p5().px_4().py_3().child(row_label(label, hint, cx)).child(control).into_any_element()
+}
+
+/// Como `row`, con una explicación que se arma al pintar.
+fn row_owned_hint(label: impl Into<SharedString>, hint: String, control: impl IntoElement, cx: &App) -> AnyElement {
+    let label = row_label(label, None, cx).child(div().text_xs().text_color(cx.theme().muted_foreground).child(hint));
+    h_flex()
+        .gap_6()
+        .px_4()
+        .py_3()
+        .min_h(px(52.))
+        .child(label.flex_1())
+        .child(h_flex().flex_none().max_w(px(340.)).justify_end().child(control))
+        .into_any_element()
 }
 
 fn row_label(label: impl Into<SharedString>, hint: Option<&'static str>, cx: &App) -> Div {
@@ -1318,6 +1334,7 @@ impl SettingsView {
                 cx,
             ))
             .child(group(tr("Lienzo vertical", "Vertical canvas"), vertical_rows, cx))
+            .when_some(self.gpu_row(&video.gpu, cx), |el, row| el.child(group(tr("Tarjeta gráfica", "Graphics card"), [row], cx)))
             .child(group(
                 tr("Vista previa", "Preview"),
                 [row(
@@ -1334,6 +1351,32 @@ impl SettingsView {
                 )],
                 cx,
             ))
+    }
+
+    /// Con más de una GPU, cuál compone y captura. Se aplica al reiniciar.
+    fn gpu_row(&self, chosen: &str, cx: &App) -> Option<AnyElement> {
+        if self.gpus.len() < 2 && chosen.is_empty() {
+            return None;
+        }
+        let mut options = vec![(tr("Automática (la de Windows)", "Automatic (Windows' choice)").to_string(), String::new())];
+        options.extend(self.gpus.iter().map(|name| (name.clone(), name.clone())));
+        if !chosen.is_empty() && !self.gpus.iter().any(|g| g == chosen) {
+            options.push((trf!("{chosen} (no está)", "{chosen} (missing)"), chosen.to_string()));
+        }
+        let using = ::platform::d3d::Device::shared().map(|d| d.name().to_string()).unwrap_or_else(|| "—".into());
+        let hint = trf!(
+            "Se aplica al volver a abrir KebiLive. Ahora usa: {using}. Codifica con la misma si puede.",
+            "Applies when you reopen KebiLive. Now using: {using}. It encodes on the same one when it can."
+        );
+        Some(row_owned_hint(
+            tr("GPU", "GPU"),
+            hint,
+            choice("gpu", &self.main, options, chosen.to_string(), false, |m, gpu, cx| {
+                m.config.video.gpu = gpu;
+                m.settings_changed(cx);
+            }),
+            cx,
+        ))
     }
 
     fn audio_tab(&self, cx: &mut Context<Self>) -> Div {

@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, ID3DBlob,
+    D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, ID3DBlob,
 };
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8_UNORM, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1};
 use windows::core::{Interface, PCSTR};
 
 /// Dispositivo de la GPU y su contexto inmediato.
@@ -46,6 +46,52 @@ unsafe impl Send for Device {}
 // SAFETY: ver `Send`.
 unsafe impl Sync for Device {}
 
+/// GPU elegida en los ajustes (por su nombre). Vacío: la que dé Windows.
+static PREFERRED: OnceLock<String> = OnceLock::new();
+
+/// Elige la GPU de `Device::shared` por su nombre (vacío: la de Windows). Sólo
+/// cuenta antes de crear el dispositivo, al arrancar.
+pub fn prefer_adapter(name: &str) {
+    let _ = PREFERRED.set(name.trim().to_string());
+}
+
+/// Las GPU con las que se puede componer (sin el adaptador por software), en el
+/// orden de Windows: la primera es la que usaría por defecto.
+pub fn adapters() -> Vec<Adapter> {
+    hardware_adapters().iter().filter_map(|a| describe(a).ok()).collect()
+}
+
+fn hardware_adapters() -> Vec<IDXGIAdapter1> {
+    // SAFETY: llamadas DXGI sin punteros propios; cada adaptador se pide por índice
+    // hasta que no queda ninguno.
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return Vec::new() };
+        (0..)
+            .map_while(|i| factory.EnumAdapters1(i).ok())
+            .filter(|a| a.GetDesc1().is_ok_and(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0))
+            .collect()
+    }
+}
+
+/// Nombre, fabricante, memoria y controlador de un adaptador.
+fn describe(adapter: &IDXGIAdapter) -> windows::core::Result<Adapter> {
+    // SAFETY: interfaz válida; `GetDesc` devuelve la estructura por valor.
+    let desc = unsafe { adapter.GetDesc()? };
+    let len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+    // Preguntar por `IDXGIDevice` devuelve la versión del controlador de modo
+    // usuario (así la obtiene también OBS).
+    // SAFETY: el GUID es una constante que vive durante la llamada.
+    let umd = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) };
+    Ok(Adapter {
+        name: String::from_utf16_lossy(&desc.Description[..len]),
+        vendor_id: desc.VendorId,
+        device_id: desc.DeviceId,
+        dedicated_video_memory: desc.DedicatedVideoMemory as u64,
+        shared_system_memory: desc.SharedSystemMemory as u64,
+        driver_version: umd.ok().map(|umd| driver_version(umd as u64)),
+    })
+}
+
 impl Device {
     /// El dispositivo que usa toda la aplicación. `None` si no hay GPU con Direct3D 11.
     pub fn shared() -> Option<Arc<Device>> {
@@ -62,13 +108,30 @@ impl Device {
     }
 
     fn create() -> windows::core::Result<Self> {
+        let preferred = PREFERRED.get().filter(|name| !name.is_empty());
+        if let Some(name) = preferred {
+            match hardware_adapters().into_iter().find(|a| describe(a).is_ok_and(|d| d.name == *name)) {
+                Some(adapter) => match Self::create_on(Some(&adapter.cast()?)) {
+                    Ok(device) => return Ok(device),
+                    Err(e) => log::warn!("No se pudo usar la GPU elegida ({name}): {e}; se usa la de Windows"),
+                },
+                None => log::warn!("La GPU elegida ({name}) no está; se usa la de Windows"),
+            }
+        }
+        Self::create_on(None)
+    }
+
+    /// En `adapter` o, sin él, en la GPU por defecto de Windows.
+    fn create_on(adapter: Option<&IDXGIAdapter>) -> windows::core::Result<Self> {
         let (mut device, mut context) = (None, None);
+        // Con un adaptador concreto, Direct3D pide el tipo «desconocido».
+        let driver = if adapter.is_some() { D3D_DRIVER_TYPE_UNKNOWN } else { D3D_DRIVER_TYPE_HARDWARE };
         // SAFETY: los punteros de salida apuntan a `Option` locales y la lista de
         // niveles vive durante la llamada.
         unsafe {
             D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
+                adapter,
+                driver,
                 HMODULE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                 Some(&[D3D_FEATURE_LEVEL_11_0]),
@@ -84,25 +147,8 @@ impl Device {
         let multithread = context.cast::<ID3D11Multithread>()?;
         // SAFETY: interfaz válida recién creada.
         let _ = unsafe { multithread.SetMultithreadProtected(true) };
-        // SAFETY: interfaces válidas; `GetDesc` devuelve la estructura por valor.
-        let (adapter, desc) = unsafe {
-            let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
-            let desc = adapter.GetDesc()?;
-            (adapter, desc)
-        };
-        let len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
-        // Preguntar por `IDXGIDevice` devuelve la versión del controlador de modo
-        // usuario (así la obtiene también OBS).
-        // SAFETY: el GUID es una constante que vive durante la llamada.
-        let umd = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) };
-        let adapter = Adapter {
-            name: String::from_utf16_lossy(&desc.Description[..len]),
-            vendor_id: desc.VendorId,
-            device_id: desc.DeviceId,
-            dedicated_video_memory: desc.DedicatedVideoMemory as u64,
-            shared_system_memory: desc.SharedSystemMemory as u64,
-            driver_version: umd.ok().map(|umd| driver_version(umd as u64)),
-        };
+        // SAFETY: interfaz válida recién creada.
+        let adapter = describe(&unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()? })?;
         Ok(Self { device, context, multithread, adapter })
     }
 
@@ -848,6 +894,17 @@ fn driver_version(umd: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_listed_adapter_can_host_the_device() {
+        let listed = adapters();
+        let Some(shared) = Device::shared() else { return };
+        assert!(listed.iter().any(|a| a.name == shared.name()), "{} en {listed:?}", shared.name());
+        for adapter in hardware_adapters() {
+            let device = Device::create_on(Some(&adapter.cast().unwrap())).expect("dispositivo");
+            assert!(listed.iter().any(|a| a.name == device.name()));
+        }
+    }
 
     #[test]
     fn describes_the_adapter_with_its_driver_version() {

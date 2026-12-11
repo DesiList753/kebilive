@@ -399,11 +399,14 @@ pub struct VideoSettings {
     pub fps: u32,
     /// Limita el preview a 30 fps cuando no se emite ni se graba.
     pub eco_preview: bool,
+    /// GPU que compone y captura, por su nombre (en equipos con dos). Vacío: la
+    /// que dé Windows. Se aplica al arrancar.
+    pub gpu: String,
 }
 
 impl Default for VideoSettings {
     fn default() -> Self {
-        Self { width: 1920, height: 1080, fps: 30, eco_preview: true }
+        Self { width: 1920, height: 1080, fps: 30, eco_preview: true, gpu: String::new() }
     }
 }
 

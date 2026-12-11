@@ -87,6 +87,7 @@ When more than one platform is connected, the **Stream info** tab shows a button
 - **Pre-flight checks** warn about a muted or silent mic, a black source or a destination without a key.
 - **Controls → Resync audio and video** flushes the send queues and restarts from a keyframe.
 - The status bar shows GPU usage and whether compositing and encoding really run on the graphics card. Click it for details and one-click fixes.
+- On laptops and PCs with two graphics cards, **Settings → Video → Graphics card** picks the one that composites and captures (it applies when you reopen KebiLive). Encoding stays on the same card when it can.
 
 ## Importing from OBS
 

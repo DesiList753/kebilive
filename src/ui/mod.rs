@@ -362,6 +362,8 @@ pub fn run() {
             crate::i18n::apply(crate::i18n::Language::System);
             let config = Config::load();
             crate::i18n::apply(config.ui.language);
+            // Antes de que nada cree el dispositivo Direct3D.
+            ::platform::d3d::prefer_adapter(&config.video.gpu);
             set_menus(cx);
             let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
             let opened = gpui_kit::open_window(
