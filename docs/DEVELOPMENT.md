@@ -22,14 +22,13 @@ KEBILIVE_TWITCH_CLIENT_ID=...
 KEBILIVE_YOUTUBE_CLIENT_ID=...
 KEBILIVE_YOUTUBE_CLIENT_SECRET=...
 KEBILIVE_KICK_CLIENT_ID=...
-KEBILIVE_KICK_CLIENT_SECRET=...
 ```
 
 Environment variables with the same names work too, at build time or at run time. If you create `.env.local` after a build, `touch build.rs`.
 
 - **Twitch**: register an app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps) with client type **Public** (`http://localhost` works as redirect URL). Sign-in uses the OAuth device code flow.
 - **YouTube**: create an OAuth client of type **Desktop app** in [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable **YouTube Data API v3** and add your account as a test user. The secret of a desktop client is not confidential. It can also be set in **Settings → Stream**. The live chat is polled (5 quota units per request, 10,000 a day by default): every 4 s while busy, up to 12 s when quiet. Editing the stream info costs 50 units per save.
-- **Kick**: create an app at [kick.com/settings/developer](https://kick.com/settings/developer) with redirect URL `http://localhost:47615/callback` and the scopes to read the user, read and write the channel and read the stream key. Kick requires the client secret on every token request, so whoever has a build with it embedded can read it; keep personal builds personal. Both values can also be set in **Settings → Stream → Kick**.
+- **Kick**: create an app at [kick.com/settings/developer](https://kick.com/settings/developer) with redirect URL `http://localhost:47615/callback` and the scopes to read the user, read and write the channel and read the stream key. Kick requires the client secret on every token request, and anything inside the `.exe` can be read, so the build only embeds the Client ID: the code exchange and the refreshes go through Kebi's server (`https://api.bitdock.dev/kebilive/kick/token` and `/refresh`), which holds the secret and counts installations and Kick accounts (as HMACs, no tokens). `KEBILIVE_KICK_SERVER` points the app at another server. A build without the Client ID asks for an app of your own (ID and secret) in **Settings → Stream → Kick**, and that one exchanges directly with Kick.
 
 ## Continuous integration
 
@@ -41,7 +40,7 @@ Environment variables with the same names work too, at build time or at run time
 2. Commit it as `chore(release): vX.Y.Z` and push it.
 3. Publish the release on GitHub with the tag `vX.Y.Z`, for example with `gh release create vX.Y.Z --generate-notes`.
 
-When a release is published, [`.github/workflows/release-windows.yml`](../.github/workflows/release-windows.yml) checks out its tag on a Windows runner, installs Inno Setup, runs `scripts/package-windows.sh` and attaches `KebiLive-X.Y.Z-windows-x64-setup.exe`, `KebiLive-X.Y.Z-windows-x64.zip` and their SHA-256 files to the release, about 20 minutes later. It stops if the tag and the version in `Cargo.toml` don't match. It needs the repository secret `KEBILIVE_TWITCH_CLIENT_ID` (the value in `.env.local`) and, if YouTube sign-in should work out of the box, `KEBILIVE_YOUTUBE_CLIENT_ID` and `KEBILIVE_YOUTUBE_CLIENT_SECRET` (and the same for Kick with `KEBILIVE_KICK_CLIENT_ID` and `KEBILIVE_KICK_CLIENT_SECRET`). To retry it, or to add the build to a release published earlier, run the workflow by hand with the tag.
+When a release is published, [`.github/workflows/release-windows.yml`](../.github/workflows/release-windows.yml) checks out its tag on a Windows runner, installs Inno Setup, runs `scripts/package-windows.sh` and attaches `KebiLive-X.Y.Z-windows-x64-setup.exe`, `KebiLive-X.Y.Z-windows-x64.zip` and their SHA-256 files to the release, about 20 minutes later. It stops if the tag and the version in `Cargo.toml` don't match. It needs the repository secret `KEBILIVE_TWITCH_CLIENT_ID` (the value in `.env.local`) and, if YouTube sign-in should work out of the box, `KEBILIVE_YOUTUBE_CLIENT_ID` and `KEBILIVE_YOUTUBE_CLIENT_SECRET` (and `KEBILIVE_KICK_CLIENT_ID` for Kick). To retry it, or to add the build to a release published earlier, run the workflow by hand with the tag.
 
 The installer ([`resources/windows/installer.iss`](../resources/windows/installer.iss)) installs for the current user in `%LOCALAPPDATA%\Programs\KebiLive`, without administrator rights, adds KebiLive to the Start menu and installs newer versions over the old one. Uninstalling keeps settings and logs. Neither the installer nor the `.exe` is signed, so SmartScreen warns the first time they are opened.
 

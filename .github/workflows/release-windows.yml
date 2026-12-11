@@ -6,7 +6,7 @@ name: Windows release
 #
 # Necesita el secreto KEBILIVE_TWITCH_CLIENT_ID (el mismo de .env.local); los de
 # YouTube (KEBILIVE_YOUTUBE_CLIENT_ID y KEBILIVE_YOUTUBE_CLIENT_SECRET) y los de Kick
-# (KEBILIVE_KICK_CLIENT_ID y KEBILIVE_KICK_CLIENT_SECRET) son opcionales.
+# (KEBILIVE_KICK_CLIENT_ID; su secreto vive en el servidor de Kebi, no aquí) son opcionales.
 on:
   release:
     types: [published]
@@ -43,7 +43,6 @@ jobs:
           KEBILIVE_YOUTUBE_CLIENT_ID: ${{ secrets.KEBILIVE_YOUTUBE_CLIENT_ID }}
           KEBILIVE_YOUTUBE_CLIENT_SECRET: ${{ secrets.KEBILIVE_YOUTUBE_CLIENT_SECRET }}
           KEBILIVE_KICK_CLIENT_ID: ${{ secrets.KEBILIVE_KICK_CLIENT_ID }}
-          KEBILIVE_KICK_CLIENT_SECRET: ${{ secrets.KEBILIVE_KICK_CLIENT_SECRET }}
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           if [ "v$VERSION" != "$TAG" ]; then

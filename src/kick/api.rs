@@ -68,8 +68,36 @@ pub struct Tokens {
     pub refresh_token: String,
 }
 
-fn token_request(fields: &[(&str, &str)]) -> Result<Tokens> {
-    let resp = http::request("POST", TOKEN, &[], Body::Form(form(fields)))?;
+/// Quién canjea los códigos y las renovaciones, que en Kick piden el secreto de la app.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Exchange {
+    /// La app de KebiLive: el servidor de Kebi (`base`) guarda el secreto y canjea.
+    /// `install` identifica esta instalación (para contar cuántas la usan).
+    Server { base: String, install: String },
+    /// Una app propia pegada en Ajustes: se canjea directamente con su secreto.
+    Own { secret: String },
+}
+
+/// Pide tokens con `grant` (código o renovación), por el servidor o directo a Kick.
+fn token_request(client_id: &str, exchange: &Exchange, grant: &[(&str, &str)]) -> Result<Tokens> {
+    let resp = match exchange {
+        Exchange::Own { secret } => {
+            let mut fields = grant.to_vec();
+            fields.extend([("client_id", client_id), ("client_secret", secret.as_str())]);
+            http::request("POST", TOKEN, &[], Body::Form(form(&fields)))?
+        }
+        Exchange::Server { base, install } => {
+            let route = if grant.iter().any(|(k, v)| *k == "grant_type" && *v == "refresh_token") { "refresh" } else { "token" };
+            let mut body: serde_json::Map<String, Value> =
+                grant.iter().filter(|(k, _)| *k != "grant_type").map(|(k, v)| (k.to_string(), json!(v))).collect();
+            body.insert("install".into(), json!(install));
+            body.insert("version".into(), json!(env!("CARGO_PKG_VERSION")));
+            let url = format!("{}/kebilive/kick/{route}", base.trim_end_matches('/'));
+            http::request("POST", &url, &[], Body::Json(&Value::Object(body))).with_context(|| {
+                tr("No se pudo conectar con el servidor de KebiLive", "Could not reach the KebiLive server")
+            })?
+        }
+    };
     if resp.ok() {
         return resp.json();
     }
@@ -129,16 +157,18 @@ impl Authorization {
     }
 
     /// Espera la vuelta del navegador (o `cancel`) y canjea el código por tokens.
-    pub fn finish(self, client_id: &str, client_secret: &str, cancel: &AtomicBool) -> Result<Tokens> {
+    pub fn finish(self, client_id: &str, exchange: &Exchange, cancel: &AtomicBool) -> Result<Tokens> {
         let code = self.wait_code(cancel)?;
-        token_request(&[
-            ("grant_type", "authorization_code"),
-            ("client_id", client_id),
-            ("client_secret", client_secret),
-            ("redirect_uri", REDIRECT_URI),
-            ("code_verifier", self.pkce.verifier.as_str()),
-            ("code", code.as_str()),
-        ])
+        token_request(
+            client_id,
+            exchange,
+            &[
+                ("grant_type", "authorization_code"),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", self.pkce.verifier.as_str()),
+                ("code", code.as_str()),
+            ],
+        )
     }
 
     fn wait_code(&self, cancel: &AtomicBool) -> Result<String> {
@@ -279,7 +309,7 @@ type RefreshCallback = Box<dyn Fn(String, String) + Send + Sync>;
 
 pub struct Client {
     client_id: String,
-    client_secret: String,
+    exchange: Exchange,
     session: Mutex<Session>,
     /// Un solo refresco a la vez, con la petición fuera del cerrojo de `session`.
     refreshing: Mutex<()>,
@@ -287,10 +317,10 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(client_id: String, client_secret: String, access: String, refresh: String) -> Self {
+    pub fn new(client_id: String, exchange: Exchange, access: String, refresh: String) -> Self {
         Self {
             client_id,
-            client_secret,
+            exchange,
             session: Mutex::new(Session { access, refresh, generation: 0 }),
             refreshing: Mutex::new(()),
             on_refresh: Mutex::new(None),
@@ -318,12 +348,11 @@ impl Client {
         if refresh.is_empty() {
             return Err(NeedsLogin.into());
         }
-        let tokens = token_request(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", self.client_id.as_str()),
-            ("client_secret", self.client_secret.as_str()),
-            ("refresh_token", refresh.as_str()),
-        ])?;
+        let tokens = token_request(
+            &self.client_id,
+            &self.exchange,
+            &[("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())],
+        )?;
         let (access, refresh) = {
             let mut s = self.session.lock();
             s.access = tokens.access_token;

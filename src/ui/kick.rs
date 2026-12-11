@@ -75,7 +75,7 @@ impl Kick {
     /// Si Ajustes debe pedir la app de Kick. Con la sesión abierta no: sus
     /// tokens sólo valen con la app que los creó.
     pub fn asks_client(&self) -> bool {
-        kick::built_in().is_none() && (self.slug.is_none() || self.expired) && matches!(self.login, Login::Idle | Login::Failed(_))
+        !kick::has_built_in() && (self.slug.is_none() || self.expired) && matches!(self.login, Login::Idle | Login::Failed(_))
     }
 
     pub fn client(&self) -> Option<Arc<api::Client>> {
@@ -93,7 +93,7 @@ impl Kick {
             cx.notify();
             return;
         };
-        let client = Arc::new(api::Client::new(credentials.id, credentials.secret, account.access_token, account.refresh_token));
+        let client = Arc::new(api::Client::new(credentials.id, credentials.exchange, account.access_token, account.refresh_token));
         self.begin_session(client, cx);
         self.load_channel(cx);
     }
@@ -101,7 +101,7 @@ impl Kick {
     /// Sesión ficticia para los tests de interfaz (sin red).
     #[cfg(test)]
     pub fn fake_session(&mut self, cx: &mut Context<Self>) {
-        self.client = Some(Arc::new(api::Client::new("id".into(), "secreto".into(), "a".into(), "r".into())));
+        self.client = Some(Arc::new(api::Client::new("id".into(), api::Exchange::Own { secret: "secreto".into() }, "a".into(), "r".into())));
         self.expired = false;
         self.error = None;
         self.slug = Some("desi".into());
@@ -255,7 +255,7 @@ impl Kick {
     // ----- inicio de sesión -----
 
     pub fn begin_login(&mut self, cx: &mut Context<Self>) {
-        let Some(kick::Credentials { id: client_id, secret: client_secret }) = self.credentials(cx) else {
+        let Some(kick::Credentials { id: client_id, exchange }) = self.credentials(cx) else {
             self.login = Login::Failed(tr("Falta la app de Kick (Client ID y secreto).", "The Kick app (Client ID and secret) is missing.").into());
             cx.notify();
             return;
@@ -279,8 +279,8 @@ impl Kick {
         cx.open_url(&auth.url);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (id, secret, flag) = (client_id.clone(), client_secret.clone(), cancel.clone());
-            let tokens = match blocking(move || auth.finish(&id, &secret, &flag)).await {
+            let (id, ex, flag) = (client_id.clone(), exchange.clone(), cancel.clone());
+            let tokens = match blocking(move || auth.finish(&id, &ex, &flag)).await {
                 Ok(tokens) => tokens,
                 Err(e) => {
                     this.update(cx, |this, cx| {
@@ -306,7 +306,7 @@ impl Kick {
             if !active {
                 return;
             }
-            let client = Arc::new(api::Client::new(client_id, client_secret, tokens.access_token, tokens.refresh_token));
+            let client = Arc::new(api::Client::new(client_id, exchange, tokens.access_token, tokens.refresh_token));
             let c = client.clone();
             let result = blocking(move || c.channel()).await;
             this.update(cx, |this, cx| {

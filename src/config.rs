@@ -1732,12 +1732,16 @@ impl YouTubeAccount {
     }
 }
 
-/// App de Kick (kick.com → Ajustes → Desarrollador), pegada en Ajustes → Emisión.
+/// App de Kick propia (kick.com → Ajustes → Desarrollador), pegada en Ajustes →
+/// Emisión cuando la compilación no trae la de KebiLive.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KickClient {
     pub id: String,
     pub secret: String,
+    /// Id al azar de esta instalación (32 hex). Con la app de Kick de KebiLive,
+    /// el servidor lo usa para contar cuántas instalaciones la usan.
+    pub install: String,
 }
 
 /// Sesión de Kick (OAuth con PKCE). Se guarda con el resto de la configuración.
@@ -1902,6 +1906,10 @@ impl Config {
 
     /// Garantiza invariantes: al menos una escena, valores finitos y una escena activa válida.
     pub fn normalize(&mut self) {
+        let install = &self.kick_client.install;
+        if install.len() != 32 || !install.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            self.kick_client.install = crate::youtube::pkce::random_bytes::<16>().iter().map(|b| format!("{b:02x}")).collect();
+        }
         fn finite_clamp(v: f32, default: f32, min: f32, max: f32) -> f32 {
             if v.is_finite() { v.clamp(min, max) } else { default }
         }

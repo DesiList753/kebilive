@@ -1,11 +1,11 @@
 /// Ajustes que se incrustan al compilar (los leen `option_env!`). No van en el
 /// código: cada build usa los suyos, del entorno o de `.env.local` (ignorado por git).
-const BUILD_SETTINGS: [&str; 5] = [
+const BUILD_SETTINGS: [&str; 4] = [
     "KEBILIVE_TWITCH_CLIENT_ID",
     "KEBILIVE_YOUTUBE_CLIENT_ID",
     "KEBILIVE_YOUTUBE_CLIENT_SECRET",
+    // Solo el ID: el secreto de la app de Kick lo guarda el servidor de Kebi (src/kick/mod.rs).
     "KEBILIVE_KICK_CLIENT_ID",
-    "KEBILIVE_KICK_CLIENT_SECRET",
 ];
 
 fn main() {
