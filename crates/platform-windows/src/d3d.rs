@@ -4,7 +4,7 @@
 //! Todo va por el contexto inmediato con la protección multihilo activada: la
 //! captura copia sus frames desde su hilo mientras el compositor dibuja.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{
@@ -92,19 +92,83 @@ fn describe(adapter: &IDXGIAdapter) -> windows::core::Result<Adapter> {
     })
 }
 
+/// El dispositivo compartido: se crea la primera vez que se pide y se cambia
+/// por otro si se pierde. Genérico para poder probarlo sin GPU.
+struct Slot<T> {
+    /// `None`: aún no se ha intentado crear; `Some(None)`: no hay GPU.
+    current: Mutex<Option<Option<Arc<T>>>>,
+}
+
+impl<T> Slot<T> {
+    const fn new() -> Self {
+        Self { current: Mutex::new(None) }
+    }
+
+    fn get(&self, create: impl FnOnce() -> Option<Arc<T>>) -> Option<Arc<T>> {
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        current.get_or_insert_with(create).clone()
+    }
+
+    /// Cambia `lost` por uno nuevo, salvo que ya lo haya cambiado otro hilo por
+    /// uno que funciona. Si no se puede crear, todo sigue igual.
+    fn replace(&self, lost: &Arc<T>, is_lost: impl Fn(&T) -> bool, create: impl FnOnce() -> Option<Arc<T>>) -> Option<Arc<T>> {
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(Some(now)) = current.as_ref()
+            && !Arc::ptr_eq(now, lost)
+            && !is_lost(now)
+        {
+            return Some(now.clone());
+        }
+        let fresh = create()?;
+        *current = Some(Some(fresh.clone()));
+        Some(fresh)
+    }
+}
+
+static SHARED: Slot<Device> = Slot::new();
+
 impl Device {
     /// El dispositivo que usa toda la aplicación. `None` si no hay GPU con Direct3D 11.
     pub fn shared() -> Option<Arc<Device>> {
-        static SHARED: OnceLock<Option<Arc<Device>>> = OnceLock::new();
-        SHARED
-            .get_or_init(|| match Self::create() {
-                Ok(device) => Some(Arc::new(device)),
-                Err(e) => {
-                    log::error!("No se pudo crear el dispositivo Direct3D 11: {e}");
-                    None
+        SHARED.get(Self::create_logged)
+    }
+
+    /// Por qué se perdió el dispositivo (la GPU se reinició, se quitó o su
+    /// controlador falló), o `None` si sigue bien. Con él perdido, todo lo creado
+    /// en él deja de servir: hay que crearlo de nuevo en otro.
+    pub fn lost(&self) -> Option<windows::core::Error> {
+        // SAFETY: interfaz válida; la consulta no tiene parámetros.
+        unsafe { self.device.GetDeviceRemovedReason() }.err()
+    }
+
+    /// Tras perder `lost`, otro dispositivo para toda la aplicación (lo que pidan
+    /// después `shared` y los demás). Si otro hilo ya lo cambió, ese. `None` si
+    /// todavía no se puede crear (la GPU aún se está reiniciando): se reintenta.
+    pub fn replace(lost: &Arc<Device>) -> Option<Arc<Device>> {
+        SHARED.replace(lost, |device| device.lost().is_some(), Self::create_logged)
+    }
+
+    fn create_logged() -> Option<Arc<Device>> {
+        match Self::create() {
+            Ok(device) => {
+                let gpu = &device.adapter;
+                log::info!(
+                    "GPU: {} · {} MB propios · controlador {}",
+                    gpu.name,
+                    gpu.dedicated_video_memory >> 20,
+                    gpu.driver_version.as_deref().unwrap_or("?"),
+                );
+                let others: Vec<String> = adapters().into_iter().map(|a| a.name).filter(|name| *name != gpu.name).collect();
+                if !others.is_empty() {
+                    log::info!("Otras GPU: {}", others.join(", "));
                 }
-            })
-            .clone()
+                Some(Arc::new(device))
+            }
+            Err(e) => {
+                log::error!("No se pudo crear el dispositivo Direct3D 11: {e}");
+                None
+            }
+        }
     }
 
     fn create() -> windows::core::Result<Self> {
@@ -894,6 +958,30 @@ fn driver_version(umd: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_device_is_replaced_once() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        // (número, perdido)
+        let slot: Slot<(u32, AtomicBool)> = Slot::new();
+        let made = AtomicU32::new(0);
+        let create = || Some(Arc::new((made.fetch_add(1, Ordering::Relaxed), AtomicBool::new(false))));
+        let is_lost = |d: &(u32, AtomicBool)| d.1.load(Ordering::Relaxed);
+        let first = slot.get(create).unwrap();
+        assert_eq!(first.0, 0);
+        assert!(Arc::ptr_eq(&first, &slot.get(create).unwrap()), "se crea una sola vez");
+        first.1.store(true, Ordering::Relaxed);
+        let second = slot.replace(&first, is_lost, create).unwrap();
+        assert_eq!(second.0, 1);
+        // Otro hilo que también vio perderse el primero recibe el mismo nuevo.
+        assert!(Arc::ptr_eq(&second, &slot.replace(&first, is_lost, create).unwrap()));
+        assert!(Arc::ptr_eq(&second, &slot.get(create).unwrap()));
+        // Si el nuevo no se puede crear todavía, se queda el que había.
+        second.1.store(true, Ordering::Relaxed);
+        assert!(slot.replace(&second, is_lost, || None).is_none());
+        assert!(Arc::ptr_eq(&second, &slot.get(create).unwrap()));
+        assert_eq!(made.load(Ordering::Relaxed), 2);
+    }
 
     #[test]
     fn every_listed_adapter_can_host_the_device() {

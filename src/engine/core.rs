@@ -138,9 +138,18 @@ impl AudioFanout {
     }
 }
 
+type EncoderSlot = Arc<RwLock<Weak<VideoEncoder>>>;
+
+fn slot_for(encoder: &Arc<VideoEncoder>) -> EncoderSlot {
+    Arc::new(RwLock::new(Arc::downgrade(encoder)))
+}
+
 /// Codificador y reparto de un lienzo.
 struct Pipeline {
     encoder: Arc<VideoEncoder>,
+    /// El codificador de ahora, para quien pide keyframes: cambia si la GPU se
+    /// reinicia y se abre otro.
+    current: EncoderSlot,
     kind: EncoderKind,
     hub: Arc<Hub>,
     info: SessionInfo,
@@ -358,6 +367,8 @@ struct Inner {
     /// Con qué compone el compositor (lo actualiza su hilo).
     renderer: Mutex<Renderer>,
     enhanced: enhanced_session::Shared,
+    /// Veces que la GPU se reinició y el motor se recuperó.
+    gpu_resets: AtomicU64,
 }
 
 #[derive(Default)]
@@ -565,6 +576,7 @@ impl Engine {
             gpu: Mutex::new(GpuSampler::default()),
             renderer: Mutex::new(Renderer::Pending),
             enhanced: enhanced_session::Shared::default(),
+            gpu_resets: AtomicU64::new(0),
         });
         // El codificador puede tardar en aplicar un bitrate. El compositor sólo
         // avisa al hilo de control y nunca espera a que termine ese ajuste.
@@ -960,7 +972,7 @@ impl Engine {
         let session = self.ensure_session(&mut guard, config)?;
         session.audio.add(&hub);
         let governor = out.dynamic_bitrate.then(|| Mutex::new(Governor::new(video_kbps, 1)));
-        session.pipelines[ix(canvas)] = Some(Pipeline { encoder, kind, hub: hub.clone(), info, governor });
+        session.pipelines[ix(canvas)] = Some(Pipeline { current: slot_for(&encoder), encoder, kind, hub: hub.clone(), info, governor });
         self.inner.publish_encoders(Some(session));
         drop(guard);
         // Fuerza recomposición a resolución completa en el siguiente tick.
@@ -1004,7 +1016,7 @@ impl Engine {
             if let Some(session) = guard.as_ref()
                 && let Some(pipeline) = &session.recording
             {
-                return Ok((pipeline.hub.clone(), pipeline.info.stream_info(), requester_for(&pipeline.encoder)));
+                return Ok((pipeline.hub.clone(), pipeline.info.stream_info(), requester_for(&pipeline.current)));
             }
         }
         let out = &config.output;
@@ -1036,9 +1048,10 @@ impl Engine {
         let mut guard = self.inner.session.lock();
         let session = self.ensure_session(&mut guard, config)?;
         session.audio.add(&hub);
-        let requester = requester_for(&encoder);
+        let current = slot_for(&encoder);
+        let requester = requester_for(&current);
         let stream_info = info.stream_info();
-        session.recording = Some(Pipeline { encoder, kind, hub: hub.clone(), info, governor: None });
+        session.recording = Some(Pipeline { encoder, current, kind, hub: hub.clone(), info, governor: None });
         self.inner.publish_encoders(Some(session));
         drop(guard);
         self.inner.scene_version.fetch_add(1, Ordering::Release);
@@ -1046,14 +1059,10 @@ impl Engine {
     }
 
     fn keyframe_requester(&self, canvas: Canvas) -> KeyframeRequester {
-        let encoder = self.inner.session.lock().as_ref()
+        let current = self.inner.session.lock().as_ref()
             .and_then(|s| s.pipelines[ix(canvas)].as_ref())
-            .map(|p| Arc::downgrade(&p.encoder));
-        Arc::new(move |_, need| {
-            if let Some(encoder) = encoder.as_ref().and_then(Weak::upgrade) {
-                encoder.request(need);
-            }
-        })
+            .map(|p| p.current.clone());
+        current.map_or_else(|| Arc::new(|_, _| {}) as KeyframeRequester, |current| requester_for(&current))
     }
 
     fn hub(&self, canvas: Canvas) -> Option<Arc<Hub>> {
@@ -1415,6 +1424,11 @@ impl Engine {
         stats
     }
 
+    /// Veces que la GPU se reinició y el motor se recuperó desde que se abrió.
+    pub fn gpu_resets(&self) -> u64 {
+        self.inner.gpu_resets.load(Ordering::Relaxed)
+    }
+
     pub fn wait_for_outputs(&self) {
         self.inner.output_workers.wait();
     }
@@ -1456,6 +1470,57 @@ impl Engine {
             platform::process::spawn_detached("kebilive-close-capture", move || drop(removed));
         }
         self.inner.sync_captures();
+    }
+
+    /// Tras reiniciarse la GPU, con el dispositivo nuevo ya creado: vuelve a abrir
+    /// en él las capturas (pantallas, cámaras, páginas web…) y los codificadores.
+    /// La emisión y la grabación siguen con sus destinos y su archivo; Twitch con
+    /// varias calidades se vuelve a conectar.
+    fn recover_gpu(&self) {
+        self.restart_captures();
+        self.reopen_encoders();
+        self.restart_enhanced();
+        self.inner.gpu_resets.fetch_add(1, Ordering::Relaxed);
+        self.inner.scene_version.fetch_add(1, Ordering::Release);
+    }
+
+    /// Un codificador nuevo, igual que el de antes, en cada lienzo que emite o
+    /// graba. Los paquetes siguen yendo al mismo reparto: los destinos y la
+    /// grabación no se enteran salvo por un keyframe.
+    fn reopen_encoders(&self) {
+        let _init = self.inner.pipeline_init.lock();
+        // Abrir un codificador tarda: fuera del cerrojo de sesión.
+        let wanted: Vec<(usize, VideoEncoderConfig, Arc<Hub>)> = {
+            let guard = self.inner.session.lock();
+            let Some(session) = guard.as_ref() else { return };
+            session.pipelines.iter().chain(std::iter::once(&session.recording)).enumerate()
+                .filter_map(|(at, p)| p.as_ref().map(|p| (at, p.encoder.config(), p.hub.clone())))
+                .collect()
+        };
+        let mut opened = Vec::new();
+        for (at, cfg, hub) in wanted {
+            let sink = hub.clone();
+            match VideoEncoder::new(&cfg, Box::new(move |pkt| sink.push(&pkt))) {
+                Ok(encoder) => opened.push((at, Arc::new(encoder), hub)),
+                Err(e) => log::error!("No se pudo volver a abrir el codificador tras reiniciarse la GPU: {e:#}"),
+            }
+        }
+        let mut old = Vec::new();
+        let mut guard = self.inner.session.lock();
+        let Some(session) = guard.as_mut() else { return };
+        for (at, encoder, hub) in opened {
+            let pipeline = if at < 2 { session.pipelines[at].as_mut() } else { session.recording.as_mut() };
+            // Si entretanto se paró y se volvió a empezar, ese ya es nuevo.
+            let Some(pipeline) = pipeline.filter(|p| Arc::ptr_eq(&p.hub, &hub)) else { continue };
+            *pipeline.current.write() = Arc::downgrade(&encoder);
+            old.push(std::mem::replace(&mut pipeline.encoder, encoder));
+        }
+        self.inner.publish_encoders(Some(session));
+        drop(guard);
+        // Vaciar uno de la GPU perdida puede tardar: en otro hilo.
+        if !old.is_empty() {
+            platform::process::spawn_detached("kebilive-close-encoder", move || drop(old));
+        }
     }
 
     pub fn shutdown(&self) {
@@ -1737,10 +1802,11 @@ fn usable_kind(kind: EncoderKind) -> EncoderKind {
 }
 
 /// Peticiones de keyframe a un codificador de una sola pista (sin retenerlo).
-fn requester_for(encoder: &Arc<VideoEncoder>) -> KeyframeRequester {
-    let weak = Arc::downgrade(encoder);
+fn requester_for(current: &EncoderSlot) -> KeyframeRequester {
+    let current = current.clone();
     Arc::new(move |_, need| {
-        if let Some(encoder) = weak.upgrade() {
+        let encoder = current.read().upgrade();
+        if let Some(encoder) = encoder {
             encoder.request(need);
         }
     })
@@ -1825,6 +1891,48 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
         let Some(inner) = weak.upgrade() else { break };
         if !inner.running.load(Ordering::Relaxed) {
             break;
+        }
+        if let Some((lost, reason)) = comps[0].lost_device() {
+            // La GPU se reinició (o falló su controlador): todo lo que había en
+            // ella ya no sirve. Se rehace en un dispositivo nuevo en vez de
+            // quedarse sin imagen hasta cerrar la aplicación.
+            let engine = Engine { inner };
+            log::error!("Se perdió la GPU ({reason}); se vuelve a preparar. Abierto: {}", engine.capture_summary());
+            *engine.inner.renderer.lock() = Renderer::Failed;
+            drop(engine);
+            let gpu = loop {
+                let Some(inner) = weak.upgrade() else { return };
+                if !inner.running.load(Ordering::Relaxed) {
+                    return;
+                }
+                drop(inner);
+                if platform::d3d::Device::replace(&lost).is_some()
+                    && let Some(gpu) = GpuResources::prepare()
+                {
+                    break gpu;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            };
+            drop(lost);
+            comps = [Compositor::new(gpu.clone()), Compositor::new(gpu)];
+            let [main_comp, vertical_comp] = &mut comps;
+            vertical_comp.share_images(main_comp);
+            outputs = [None, None];
+            twitch_outputs = [None, None];
+            scenes = [None, None];
+            outgoing = [None, None];
+            last_slots = Arc::default();
+            was_live = [false; 2];
+            was_preview = [false; 2];
+            previous_tick = None;
+            next = Instant::now();
+            let Some(inner) = weak.upgrade() else { break };
+            *inner.preview.lock() = [None, None];
+            *inner.renderer.lock() = comps[0].renderer();
+            let engine = Engine { inner };
+            engine.recover_gpu();
+            log::info!("Motor recuperado en la GPU nueva");
+            continue;
         }
         let begin = profile.then(Instant::now);
         let video = inner.video.lock().clone();
@@ -2258,6 +2366,53 @@ fn recording_quality_uses_dedicated_high_bitrate_encoder_and_releases_cleanly() 
         assert!(path.metadata().unwrap().len() > 0);
         engine.shutdown();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn after_a_gpu_reset_recording_continues_with_a_new_encoder() {
+    use crate::config::{RecordCodec, RecordQuality};
+    let files = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    cfg.audio.mic_enabled = false;
+    cfg.audio.system_enabled = false;
+    cfg.video.width = 640;
+    cfg.video.height = 360;
+    cfg.video.fps = 30;
+    cfg.output.record_dir = files.path().to_str().unwrap().to_owned();
+    cfg.output.record_quality = RecordQuality::High;
+    cfg.output.record_codec = RecordCodec::H264;
+    let (engine, _preview) = Engine::new(&cfg);
+    let path = engine.start_record(&cfg).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let (before, requester) = {
+        let guard = engine.inner.session.lock();
+        let rec = guard.as_ref().unwrap().recording.as_ref().unwrap();
+        (rec.encoder.clone(), requester_for(&rec.current))
+    };
+    before.set_bitrate(7000);
+    // Lo que hace el compositor con el dispositivo nuevo ya creado.
+    engine.recover_gpu();
+    assert_eq!(engine.gpu_resets(), 1);
+    let after = {
+        let guard = engine.inner.session.lock();
+        let rec = guard.as_ref().unwrap().recording.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&rec.current.read().upgrade().unwrap(), &rec.encoder), "los keyframes van al nuevo");
+        rec.encoder.clone()
+    };
+    assert!(!Arc::ptr_eq(&before, &after), "otro codificador");
+    assert_eq!(after.bitrate_kbps(), 7000, "con el bitrate de ahora");
+    assert!(engine.inner.render_session.lock().as_ref().unwrap().encoders[0].as_ref().unwrap().0
+        .iter().any(|(e, _, _)| Arc::ptr_eq(e, &after)), "el compositor le manda los frames");
+    drop(before);
+    requester(None, KeyframeNeed::Now);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(after.frames_encoded() > 0, "codifica");
+    engine.stop_record();
+    engine.wait_for_outputs();
+    assert!(engine.stats().record_error.is_none());
+    assert!(path.metadata().unwrap().len() > 0);
+    engine.shutdown();
 }
 
 #[cfg(test)]

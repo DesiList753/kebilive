@@ -189,6 +189,13 @@ impl Compositor {
         Renderer::Direct3D { name: self.gpu.renderer.device().name().to_string() }
     }
 
+    /// Si se perdió la GPU en la que compone (se reinició o falló su
+    /// controlador): el dispositivo perdido y el motivo.
+    pub fn lost_device(&self) -> Option<(Arc<Device>, String)> {
+        let device = self.gpu.renderer.device();
+        device.lost().map(|reason| (device.clone(), reason.to_string()))
+    }
+
     pub fn set_canvas(&mut self, width: u32, height: u32) {
         self.canvas = (width.max(16), height.max(16));
     }

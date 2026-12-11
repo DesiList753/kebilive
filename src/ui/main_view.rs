@@ -1601,6 +1601,36 @@ fn watch_memory(main: Entity<MainView>, handle: AnyWindowHandle, cx: &mut App) {
     .detach();
 }
 
+/// Avisa cuando la GPU se reinicia y el motor se recupera: si la imagen o el
+/// directo se cortaron un momento, que se sepa por qué.
+#[cfg(not(test))]
+fn watch_gpu(main: Entity<MainView>, handle: AnyWindowHandle, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let engine = main.read_with(cx, |m, _| m.engine.clone());
+        let mut seen = engine.gpu_resets();
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            let resets = engine.gpu_resets();
+            if resets == seen {
+                continue;
+            }
+            seen = resets;
+            let shown = handle.update(cx, |_, window, cx| {
+                let notification = Notification::warning(tr(
+                    "La tarjeta gráfica se reinició (falló su controlador) y KebiLive se recuperó. Si pasa a menudo, prueba a actualizar el controlador o a elegir otra en Ajustes → Vídeo.",
+                    "The graphics card restarted (its driver failed) and KebiLive recovered. If it happens often, try updating the driver or choosing another one in Settings → Video.",
+                ))
+                .title(tr("Se reinició la GPU", "The GPU restarted"));
+                window.push_notification(notification, cx);
+            });
+            if shown.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 impl Shell {
     pub fn new(config: Config, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (engine, preview_rx) = Engine::new(&config);
@@ -1633,6 +1663,8 @@ impl Shell {
         App::on_action(cx, move |_: &super::CheckForUpdates, cx| updater.update(cx, |u, cx| u.check(true, cx)));
         #[cfg(not(test))]
         watch_memory(main.clone(), handle, cx);
+        #[cfg(not(test))]
+        watch_gpu(main.clone(), handle, cx);
         let chat_panel = cx.new(|cx| LivePanel::new(main.clone(), chat, twitch, youtube, kick, window, cx));
         let show_chat = chat_panel_visible(&main, cx);
         let _subs = vec![

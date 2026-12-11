@@ -119,6 +119,11 @@ impl VideoEncoder {
         self.bitrate_kbps.load(Ordering::Relaxed)
     }
 
+    /// Con qué se abrió, con el bitrate de ahora: para abrir otro igual.
+    pub fn config(&self) -> VideoEncoderConfig {
+        VideoEncoderConfig { bitrate_kbps: self.bitrate_kbps(), ..self.cfg.clone() }
+    }
+
     /// Cambia el bitrate sin reiniciar el codificador (bitrate dinámico).
     pub fn set_bitrate(&self, kbps: u32) -> bool {
         let kbps = kbps.clamp(100, 500_000);

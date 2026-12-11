@@ -388,6 +388,23 @@ impl Engine {
         self.start_enhanced(&dest, &config);
     }
 
+    /// Tras reiniciarse la GPU sus codificadores ya no sirven: se vuelve a
+    /// conectar desde cero, como cuando la conexión no se recupera.
+    pub(super) fn restart_enhanced(&self) {
+        let _install = self.inner.enhanced.installing.lock();
+        let (dest, config) = {
+            let mut guard = self.inner.session.lock();
+            let Some(session) = guard.as_mut() else { return };
+            let Some(e) = session.enhanced.as_ref() else { return };
+            let restarted = (e.dest.clone(), e.config.clone());
+            session.stop_enhanced();
+            self.inner.publish_encoders(Some(session));
+            restarted
+        };
+        log::warn!("{}: se vuelve a conectar con los codificadores de la GPU nueva", dest.name);
+        self.start_enhanced(&dest, &config);
+    }
+
     /// Quita Twitch con Enhanced Broadcasting si es `id`. `true` si lo era.
     pub(super) fn remove_enhanced(&self, id: u64) -> bool {
         let _install = self.inner.enhanced.installing.lock();

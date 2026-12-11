@@ -89,6 +89,7 @@ When more than one platform is connected, the **Stream info** tab shows a button
 - **Controls → Resync audio and video** flushes the send queues and restarts from a keyframe.
 - The status bar shows GPU usage and whether compositing and encoding really run on the graphics card. Click it for details and one-click fixes.
 - On laptops and PCs with two graphics cards, **Settings → Video → Graphics card** picks the one that composites and captures (it applies when you reopen KebiLive). Encoding stays on the same card when it can.
+- If the graphics card restarts (its driver fails, Windows resets it or it gets updated), KebiLive opens everything again on it by itself: the image freezes for a moment and the stream and the recording carry on. With Twitch Enhanced Broadcasting, Twitch reconnects. A notice tells you it happened; if it happens often, update the driver or try the other card.
 
 ## Importing from OBS
 
