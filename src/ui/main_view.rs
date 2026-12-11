@@ -1013,6 +1013,14 @@ impl MainView {
         self.scene_changed(cx);
     }
 
+    /// Añade una escena ya armada (de una plantilla) y la activa.
+    pub fn add_template_scene(&mut self, scene: crate::config::Scene, cx: &mut Context<Self>) {
+        self.config.active_scene = scene.id;
+        self.config.scenes.push(scene);
+        self.selected = None;
+        self.scene_changed(cx);
+    }
+
     fn duplicate_scene(&mut self, cx: &mut Context<Self>) {
         let mut copy = self.config.active_scene().clone();
         copy.id = crate::config::new_id();
@@ -3261,6 +3269,21 @@ impl Dock {
         let actions = h_flex()
             .gap_0p5()
             .child(tool("scene-add", IconName::Plus, tr("Nueva escena", "New scene")).on_click(on(main, |m, _: &ClickEvent, _, cx| m.add_scene(cx))))
+            .child({
+                let main = main.clone();
+                tool("scene-template", AppIcon::Sparkles.icon(), tr("Nueva escena desde plantilla", "New scene from template")).dropdown_menu(
+                    move |mut menu, _, _| {
+                        for template in super::templates::Template::ALL {
+                            let main = main.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(template.label())
+                                    .on_click(move |_, _, cx| super::templates::add(&main, template, cx)),
+                            );
+                        }
+                        menu
+                    },
+                )
+            })
             .child(tool("scene-dup", IconName::Copy, tr("Duplicar escena", "Duplicate scene")).on_click(on(main, |m, _: &ClickEvent, _, cx| m.duplicate_scene(cx))))
             .child(
                 tool("scene-rename", AppIcon::Pencil.icon(), tr("Renombrar escena", "Rename scene"))

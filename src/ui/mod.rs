@@ -15,6 +15,7 @@ mod twitch;
 mod kick;
 mod report;
 mod stream_info;
+mod templates;
 mod update;
 mod youtube;
 #[cfg(test)]

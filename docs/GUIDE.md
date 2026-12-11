@@ -72,6 +72,7 @@ When more than one platform is connected, the **Stream info** tab shows a button
 
 - **Effects** for any source with an image: rounded or circular mask, border, shadow and **background removal** for cameras (no green screen). Background removal runs with Windows ML on the graphics card and needs an up-to-date Windows 11; on older versions the camera stays whole.
 - **Scenes** switch with a cut, fade or fade through black, from 150 ms to 1.5 s.
+- **Scene templates** (the ✨ button above the scene list) create a ready-made scene: starting soon (with countdown), screen and camera, just chatting, be right back and ending. They use your main screen and first camera.
 - **Browser source**: any `http(s)` URL or local HTML file, with a transparent background and custom CSS, at 10–60 fps, through the WebView2 Runtime (included in Windows 11). It only runs while visible in some scene. Page audio is not captured.
 - **PC audio** captures everything that plays through the default output device.
 - **Alerts** shows subscriptions, gifts and hosts. Twitch ones only reach the Twitch stream; Kick ones (green cards) reach every destination. Each kind can be turned off in the source.
