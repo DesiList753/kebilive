@@ -256,16 +256,26 @@ fn pick_device(m: &mut MainView, kind: NewSource, found: Devices, window: &mut W
         NewSource::Window => (
             tr("Captura de ventana", "Window capture"),
             tr("No hay ventanas disponibles para capturar.", "No windows available to capture."),
-            found
-                .shareable
-                .windows
-                .iter()
-                .map(|w| Choice {
+            // Primero, los programas que comparten su imagen por Spout2: llega
+            // mejor que capturando su ventana.
+            ::platform::spout::senders()
+                .into_iter()
+                .map(|sender| Choice {
+                    title: format!("{sender} · Spout2"),
+                    detail: tr(
+                        "La imagen que comparte el programa: con transparencia, sin barra de título ni bordes",
+                        "The image the app shares: with transparency, no title bar or borders",
+                    )
+                    .into(),
+                    name: sender.clone(),
+                    kind: SourceKind::Spout(SpoutSource { sender, ..SpoutSource::default() }),
+                })
+                .chain(found.shareable.windows.iter().map(|w| Choice {
                     title: w.title.clone(),
                     detail: format!("{} · {}×{}", w.app, w.width, w.height),
                     name: format!("{} — {}", w.app, w.title),
                     kind: SourceKind::Window { window_id: w.id, title: w.title.clone(), show_cursor: true },
-                })
+                }))
                 .collect(),
         ),
         _ => (
@@ -371,6 +381,8 @@ struct SourceEditor {
     opacity: Entity<SliderState>,
     countdown: Option<CountdownFields>,
     browser: Option<BrowserFields>,
+    /// En una captura de ventana: el emisor de Spout2 de su programa, si comparte.
+    spout_sender: Option<String>,
     effects: Option<EffectsFields>,
     /// Pantallas entre las que elegir (fuente de pantalla); `None` mientras se buscan.
     screens: Option<Vec<ScreenOption>>,
@@ -705,6 +717,10 @@ impl SourceEditor {
             opacity,
             countdown,
             browser,
+            spout_sender: match &source.kind {
+                SourceKind::Window { title, .. } => crate::engine::spout::sender_of_window(title, &::platform::spout::senders()),
+                _ => None,
+            },
             effects,
             screens: None,
             _screens_task: screens_task,
@@ -879,6 +895,21 @@ impl SourceEditor {
         cx.notify();
     }
 
+    /// Cambia la captura de ventana por la imagen que su programa comparte por
+    /// Spout2, en el mismo sitio del lienzo.
+    fn use_spout(&mut self, sender: String, cx: &mut Context<Self>) {
+        let id = self.source_id;
+        self.main
+            .update(cx, |m, cx| {
+                if let Some(source) = m.source_mut(id).filter(|s| matches!(s.kind, SourceKind::Window { .. })) {
+                    source.kind = SourceKind::Spout(SpoutSource { sender, ..SpoutSource::default() });
+                    m.scene_changed(cx);
+                }
+            })
+            .ok();
+        cx.notify();
+    }
+
     fn update_spout(&mut self, edit: impl FnOnce(&mut SpoutSource), cx: &mut Context<Self>) {
         let id = self.source_id;
         self.main
@@ -933,8 +964,8 @@ impl SourceEditor {
             row(
                 tr("Programa", "App"),
                 v_flex().gap_1().child(picker).child(div().text_xs().text_color(muted).child(tr(
-                    "Activa Spout2 en el programa: en VSeeFace, Ajustes generales → «Spout2»; en VTube Studio, ajustes de cámara → «Spout2». Tiene que usar la misma tarjeta gráfica que KebiLive.",
-                    "Turn on Spout2 in the app: in VSeeFace, General settings → \"Spout2\"; in VTube Studio, camera settings → \"Spout2\". It must use the same graphics card as KebiLive.",
+                    "Recibe la imagen que otro programa comparte por Spout2 (VSeeFace, VTube Studio, Warudo, Resolume, TouchDesigner…). Actívalo en los ajustes de ese programa; tiene que usar la misma tarjeta gráfica que KebiLive.",
+                    "Receives the image another app shares through Spout2 (VSeeFace, VTube Studio, Warudo, Resolume, TouchDesigner…). Turn it on in that app's settings; it must use the same graphics card as KebiLive.",
                 ))),
                 app,
             ),
@@ -955,8 +986,8 @@ impl SourceEditor {
                         }),
                     ))
                     .child(div().text_xs().text_color(muted).child(tr(
-                        "Si los bordes del avatar salen oscuros o con un halo, cambia «Alfa premultiplicado».",
-                        "If the avatar's edges look dark or have a halo, toggle \"Premultiplied alpha\".",
+                        "Si los bordes de la imagen salen oscuros o con un halo, cambia «Alfa premultiplicado».",
+                        "If the image's edges look dark or have a halo, toggle \"Premultiplied alpha\".",
                     ))),
                 app,
             ),
@@ -1914,15 +1945,26 @@ impl Render for SourceEditor {
             Some(SourceKind::Display { display_id, show_cursor, uuid }) => {
                 Some(self.screen_row(*display_id, uuid.as_deref(), *show_cursor, cx))
             }
-            Some(SourceKind::Window { show_cursor, .. }) => Some(row(
-                tr("Ventana", "Window"),
-                Switch::new("window-cursor")
+            Some(SourceKind::Window { show_cursor, .. }) => {
+                let cursor = Switch::new("window-cursor")
                     .small()
                     .label(tr("Mostrar cursor", "Show cursor"))
                     .checked(*show_cursor)
-                    .on_change(cx.listener(|this, on: &bool, _, cx| this.set_cursor(*on, cx))),
-                cx,
-            )),
+                    .on_change(cx.listener(|this, on: &bool, _, cx| this.set_cursor(*on, cx)));
+                let spout = self.spout_sender.clone().map(|sender| {
+                    let label = trf!("Usar Spout2 de «{sender}»", "Use Spout2 from “{sender}”");
+                    v_flex()
+                        .gap_1()
+                        .child(Button::new("window-to-spout").small().outline().label(label).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| this.use_spout(sender.clone(), cx),
+                        )))
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(tr(
+                            "Este programa comparte su imagen por Spout2: llega con transparencia y sin barra de título ni bordes.",
+                            "This app shares its image through Spout2: it arrives with transparency and no title bar or borders.",
+                        )))
+                });
+                Some(row(tr("Ventana", "Window"), v_flex().gap_2().child(cursor).children(spout), cx))
+            }
             _ => None,
         };
         let app: &App = cx;

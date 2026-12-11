@@ -60,6 +60,21 @@ fn sender_for(source: &SpoutSource) -> Option<String> {
     spout::active_sender().filter(|active| senders.contains(active)).or_else(|| senders.into_iter().next())
 }
 
+/// El emisor de Spout2 que parece ser del programa de la ventana `title`, si
+/// alguno: los programas llaman a su emisor como a sí mismos («VSeeFace»,
+/// «VTubeStudioSpout» para la ventana «VTube Studio»).
+pub fn sender_of_window(title: &str, senders: &[String]) -> Option<String> {
+    let plain = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let title = plain(title);
+    senders
+        .iter()
+        .find(|sender| {
+            let sender = plain(sender);
+            sender.len().min(title.len()) >= 4 && (sender.contains(&title) || title.contains(&sender))
+        })
+        .cloned()
+}
+
 fn alpha_of(source: &SpoutSource) -> Alpha {
     match (source.transparency, source.premultiplied) {
         (false, _) => Alpha::Opaque,
@@ -119,7 +134,7 @@ fn note(noted: &mut Option<Result<(String, (u32, u32)), Problem>>, now: Result<(
     match &now {
         Ok((name, (w, h))) => log::info!("Spout2: recibiendo «{name}» ({w}×{h})"),
         Err(Problem::Missing) if name.is_empty() => {
-            log::info!("Spout2: no hay ningún programa compartiendo imagen (activa Spout2 en VSeeFace o VTube Studio)")
+            log::info!("Spout2: no hay ningún programa compartiendo imagen (activa Spout2 en el programa)")
         }
         Err(Problem::Missing) => log::info!("Spout2: «{name}» no está compartiendo imagen"),
         Err(Problem::OtherGpu) => log::warn!(
@@ -141,6 +156,16 @@ mod tests {
         assert_eq!(alpha_of(&SpoutSource::default()), Alpha::Straight, "por defecto, con transparencia");
         assert_eq!(alpha_of(&source(false, true)), Alpha::Opaque);
         assert_eq!(alpha_of(&source(true, true)), Alpha::Premultiplied);
+    }
+
+    #[test]
+    fn finds_the_sender_of_a_window_by_its_name() {
+        let senders = ["OBS".to_string(), "VTubeStudioSpout".to_string(), "VSeeFace".to_string()];
+        assert_eq!(sender_of_window("VTube Studio", &senders).as_deref(), Some("VTubeStudioSpout"));
+        assert_eq!(sender_of_window("VSeeFace v1.13.38", &senders).as_deref(), Some("VSeeFace"));
+        assert_eq!(sender_of_window("Bloc de notas", &senders), None);
+        // Un nombre de tres letras coincidiría con cualquier cosa.
+        assert_eq!(sender_of_window("Jobs en OBS Studio", &senders), None);
     }
 
     #[test]

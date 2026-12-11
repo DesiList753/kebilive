@@ -3396,7 +3396,7 @@ impl Dock {
                     .item(item(tr("Alertas de Twitch", "Twitch alerts"), super::twitch_glyph(), dialogs::NewSource::TwitchAlerts))
                     .item(item(tr("Navegador (web)", "Browser (web)"), lucide("globe"), dialogs::NewSource::Browser))
                     .item(item(
-                        tr("Spout2 (VSeeFace, VTube Studio…)", "Spout2 (VSeeFace, VTube Studio…)"),
+                        tr("Spout2 (imagen de otro programa)", "Spout2 (image from another app)"),
                         lucide("blend"),
                         dialogs::NewSource::Spout,
                     ))
