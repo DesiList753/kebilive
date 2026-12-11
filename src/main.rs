@@ -18,6 +18,7 @@ mod engine;
 mod kick;
 mod logging;
 mod obs_import;
+mod report;
 mod selftest;
 mod twitch;
 mod update;

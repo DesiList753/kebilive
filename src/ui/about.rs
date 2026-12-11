@@ -20,6 +20,11 @@ pub fn open(window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, |dialog, _, cx| dialog.w(px(460.)).child(body(cx)));
 }
 
+/// Abre la ventana aunque haya otra abierta (desde Ajustes).
+pub fn open_over(window: &mut Window, cx: &mut App) {
+    window.open_dialog(cx, |dialog, _, cx| dialog.w(px(460.)).child(body(cx)));
+}
+
 fn body(cx: &App) -> Div {
     let theme = cx.theme();
     let link = |id: &'static str, label: &'static str, url: String| {

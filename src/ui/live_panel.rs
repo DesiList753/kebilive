@@ -1576,4 +1576,25 @@ mod tests {
         let feed = main.read_with(cx, |m, _| m.engine.chat_messages());
         assert_eq!(feed.iter().map(|m| (m.platform, m.content.text.as_str())).collect::<Vec<_>>(), vec![(Platform::Kick, "que tal")]);
     }
+
+    /// «Enviar reporte» se abre encima de lo que haya y se pinta sin red.
+    #[gpui_kit::test]
+    fn report_dialog_opens(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let (handle, shell) = cx
+            .update(|cx| gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| Shell::new(config_with_accounts(), window, cx))))
+            .expect("open window");
+        let main = shell.read_with(cx, |s, _| s.main().clone());
+        cx.update_window(handle, |_, window, cx| {
+            super::super::about::open(window, cx);
+            super::super::report::open(main.clone(), crate::report::Kind::Memory, window, cx);
+            assert!(window.has_active_dialog(cx));
+        })
+        .unwrap();
+        cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+        cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+    }
 }

@@ -1535,6 +1535,52 @@ fn chat_panel_visible(main: &Entity<MainView>, cx: &App) -> bool {
     m.config.ui.twitch_panel && m.has_chat_accounts()
 }
 
+/// Cada minuto mira la memoria de la app (ver `crate::report::MemoryWatch`).
+/// Si se dispara, reabre las capturas y ofrece enviar un reporte.
+#[cfg(not(test))]
+fn watch_memory(main: Entity<MainView>, handle: AnyWindowHandle, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let mut watch = crate::report::MemoryWatch::default();
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
+            let Some(private) = ::platform::process::phys_footprint() else { continue };
+            let gpu = ::platform::d3d::Device::shared().and_then(|d| d.video_memory_usage());
+            let ram = ::platform::process::system_memory().map(|(total, _)| total);
+            let engine = main.read_with(cx, |m, _| m.engine.clone());
+            let check = watch.check(private, gpu, ram, &engine.capture_summary());
+            match (&check.log, check.warn) {
+                (Some(line), true) => log::warn!("{line}"),
+                (Some(line), false) => log::info!("{line}"),
+                _ => {}
+            }
+            if !check.alarm {
+                continue;
+            }
+            engine.restart_captures();
+            let main = main.clone();
+            let shown = handle.update(cx, move |_, window, cx| {
+                let notification = Notification::warning(trf!(
+                    "KebiLive está usando {} MB de memoria. Se reabrieron las fuentes para liberarla; si vuelve a pasar, envía un reporte.",
+                    "KebiLive is using {} MB of memory. Sources were reopened to free it; if it happens again, send a report.",
+                    private >> 20
+                ))
+                .title(tr("Demasiada memoria", "Too much memory"))
+                .action(move |_, _, _| {
+                    let main = main.clone();
+                    Button::new("memory-report").small().primary().label(tr("Enviar reporte", "Send a report")).on_click(
+                        move |_, window, cx| super::report::open(main.clone(), crate::report::Kind::Memory, window, cx),
+                    )
+                });
+                window.push_notification(notification, cx);
+            });
+            if shown.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 impl Shell {
     pub fn new(config: Config, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (engine, preview_rx) = Engine::new(&config);
@@ -1565,6 +1611,8 @@ impl Shell {
         updater.update(cx, |u, cx| u.start(handle, cx));
         // Desde el menú, también con el foco en un diálogo.
         App::on_action(cx, move |_: &super::CheckForUpdates, cx| updater.update(cx, |u, cx| u.check(true, cx)));
+        #[cfg(not(test))]
+        watch_memory(main.clone(), handle, cx);
         let chat_panel = cx.new(|cx| LivePanel::new(main.clone(), chat, twitch, youtube, kick, window, cx));
         let show_chat = chat_panel_visible(&main, cx);
         let _subs = vec![

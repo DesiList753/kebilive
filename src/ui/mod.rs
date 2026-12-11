@@ -13,6 +13,7 @@ mod chat;
 mod live_panel;
 mod twitch;
 mod kick;
+mod report;
 mod stream_info;
 mod update;
 mod youtube;

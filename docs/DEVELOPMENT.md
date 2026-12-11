@@ -54,6 +54,10 @@ The profile remembers the last version that opened it (`last_version`). When a n
 
 The app logs to `%LOCALAPPDATA%\KebiLive\Logs\kebilive.log` (`KEBILIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `KEBILIVE_CONFIG_DIR` uses an alternative settings folder.
 
+Every minute the app checks its own memory and the GPU memory it uses (`report::MemoryWatch`): it logs a line every 10 minutes, right away if it grew 512 MB, and at 3 GB (or 40 % of RAM) it reopens every capture (`Engine::restart_captures`) and offers to send a report.
+
+**Send report** posts to `/kebilive/report` on Kebi's server (`KEBILIVE_KICK_SERVER` to change it): the message, an optional contact and the end of the log without the Windows user name (`report::attachment`). The server keeps reports for 90 days; read them with `pcchck-admin kebilive reports` and `kebilive report <id> [--log]`.
+
 `KEBILIVE_UPDATE_FROM=0.1.0` makes the app look for updates as if it were that version.
 
 `KEBILIVE_FAULTS` simulates failures to rehearse recovery (seconds after each capture starts; each happens once): `screen-stop`, `camera-stall`, `mic-stall`. In PowerShell:

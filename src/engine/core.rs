@@ -1419,6 +1419,45 @@ impl Engine {
         self.inner.output_workers.wait();
     }
 
+    /// Qué capturas hay abiertas, para el registro: sólo su tipo (ni rutas ni URLs).
+    pub fn capture_summary(&self) -> String {
+        let mut kinds: Vec<&str> = self
+            .inner
+            .captures
+            .lock()
+            .keys()
+            .map(|key| match key {
+                CaptureKey::Display { .. } => "pantalla",
+                CaptureKey::Window(_) => "ventana",
+                CaptureKey::Camera(_) => "cámara",
+                CaptureKey::Video(_) => "vídeo",
+                CaptureKey::Browser(_) => "navegador",
+            })
+            .collect();
+        kinds.sort_unstable();
+        if kinds.is_empty() {
+            return "ninguna".into();
+        }
+        let mut out = Vec::new();
+        for kind in kinds.iter().copied() {
+            if !out.iter().any(|(k, _)| *k == kind) {
+                out.push((kind, kinds.iter().filter(|k| **k == kind).count()));
+            }
+        }
+        out.iter().map(|(kind, n)| format!("{kind}×{n}")).collect::<Vec<_>>().join(", ")
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    /// Cierra y vuelve a abrir todas las capturas: suelta lo que hayan acumulado
+    /// (páginas web, sesiones de captura). Las fuentes se ven en negro un momento.
+    pub fn restart_captures(&self) {
+        let removed: Vec<CaptureEntry> = self.inner.captures.lock().drain().map(|(_, entry)| entry).collect();
+        if !removed.is_empty() {
+            platform::process::spawn_detached("kebilive-close-capture", move || drop(removed));
+        }
+        self.inner.sync_captures();
+    }
+
     pub fn shutdown(&self) {
         self.stop_stream();
         self.stop_record();
@@ -2537,5 +2576,25 @@ fn live_keeps_captures_of_other_scenes_open() {
     }
     engine.inner.sync_captures();
     assert_eq!(open(), [CaptureKey::Window(2)]);
+    engine.shutdown();
+}
+
+#[cfg(test)]
+#[test]
+fn restarting_captures_reopens_the_same_ones() {
+    let mut cfg = Config::default();
+    cfg.audio.mic_enabled = false;
+    cfg.audio.system_enabled = false;
+    let window = |id| Source::new("Ventana", SourceKind::Window { window_id: id, title: String::new() }, (1920, 1080));
+    cfg.scenes[0].sources = vec![window(1), window(2)];
+    let (engine, _preview) = Engine::new(&cfg);
+    engine.set_scene(&cfg.scenes[0]);
+    let slot = |key: &CaptureKey| engine.inner.captures.lock().get(key).map(|e| Arc::as_ptr(&e.slot));
+    let before = slot(&CaptureKey::Window(1));
+    assert_eq!(engine.capture_summary(), "ventana×2");
+    engine.restart_captures();
+    assert_eq!(engine.capture_summary(), "ventana×2");
+    // Es otra captura: la anterior se soltó.
+    assert!(before.is_some() && slot(&CaptureKey::Window(1)) != before);
     engine.shutdown();
 }

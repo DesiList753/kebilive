@@ -121,6 +121,24 @@ impl Device {
         &self.adapter
     }
 
+    /// Memoria de la GPU que usa este proceso: (propia, compartida con el
+    /// sistema), en bytes. En una gráfica integrada casi todo es «propia» y sale
+    /// de la RAM.
+    pub fn video_memory_usage(&self) -> Option<(u64, u64)> {
+        use windows::Win32::Graphics::Dxgi::{
+            DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3,
+        };
+        let (mut local, mut shared) = (DXGI_QUERY_VIDEO_MEMORY_INFO::default(), DXGI_QUERY_VIDEO_MEMORY_INFO::default());
+        // SAFETY: interfaces válidas del dispositivo; las consultas sólo escriben
+        // en las dos estructuras locales.
+        unsafe {
+            let adapter: IDXGIAdapter3 = self.device.cast::<IDXGIDevice>().ok()?.GetAdapter().ok()?.cast().ok()?;
+            adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut local).ok()?;
+            adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &mut shared).ok()?;
+        }
+        Some((local.CurrentUsage, shared.CurrentUsage))
+    }
+
     /// Reserva el contexto para este hilo hasta que se suelte lo devuelto. La
     /// protección multihilo sólo serializa cada llamada: quien deja estado en
     /// el contexto y luego dibuja (o convierte vídeo) necesita la secuencia entera.

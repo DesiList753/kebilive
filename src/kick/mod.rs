@@ -31,6 +31,11 @@ fn setting(var: &str, built: Option<&str>) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// El servidor de Kebi (`KEBILIVE_KICK_SERVER` lo cambia, para probar).
+pub fn server() -> String {
+    setting("KEBILIVE_KICK_SERVER", None).unwrap_or_else(|| SERVER.to_string())
+}
+
 /// Si la compilación trae la app de Kick de KebiLive.
 pub fn has_built_in() -> bool {
     setting("KEBILIVE_KICK_CLIENT_ID", option_env!("KEBILIVE_KICK_CLIENT_ID")).is_some()
@@ -41,7 +46,7 @@ pub fn has_built_in() -> bool {
 /// canjea el servidor de Kebi (`KEBILIVE_KICK_SERVER` lo cambia, para probar).
 pub fn built_in(saved: &KickClient) -> Option<Credentials> {
     let id = setting("KEBILIVE_KICK_CLIENT_ID", option_env!("KEBILIVE_KICK_CLIENT_ID"))?;
-    let base = setting("KEBILIVE_KICK_SERVER", None).unwrap_or_else(|| SERVER.to_string());
+    let base = server();
     Some(Credentials { id, exchange: Exchange::Server { base, install: saved.install.clone() } })
 }
 

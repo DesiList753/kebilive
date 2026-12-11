@@ -1573,12 +1573,42 @@ impl SettingsView {
                     row(
                         tr("Buscar actualizaciones", "Check for updates"),
                         Some(tr(
-                            "Al abrir la app y cada 6 horas. Si hay una versión nueva, sale un botón arriba a la derecha que abre su página para descargarla.",
-                            "When the app opens and every 6 hours. If there's a new version, a button at the top right opens its page so you can download it.",
+                            "Al abrir la app y cada 6 horas. Si hay una versión nueva, sale un botón arriba a la derecha para instalarla.",
+                            "When the app opens and every 6 hours. If there's a new version, a button at the top right installs it.",
                         )),
                         Switch::new("check-updates")
                             .checked(check_updates)
                             .on_change(on(main, |m, on: &bool, _, cx| m.set_check_updates(*on, cx))),
+                        cx,
+                    ),
+                ],
+                cx,
+            ))
+            .child(group(
+                tr("Ayuda", "Help"),
+                [
+                    row(
+                        tr("Enviar un reporte", "Send a report"),
+                        Some(tr(
+                            "Si algo falla o tienes una idea, cuéntalo. Puede llevar el registro de la app para encontrar el problema.",
+                            "If something breaks or you have an idea, tell us. It can include the app's log to find the problem.",
+                        )),
+                        {
+                            let main = main.clone();
+                            Button::new("send-report").small().outline().label(tr("Enviar reporte…", "Send report…")).on_click(
+                                move |_, window, cx| super::report::open(main.clone(), crate::report::Kind::Report, window, cx),
+                            )
+                        },
+                        cx,
+                    ),
+                    row(
+                        tr("Acerca de KebiLive", "About KebiLive"),
+                        Some(tr("Versión, licencia y créditos.", "Version, license and credits.")),
+                        Button::new("show-about")
+                            .small()
+                            .outline()
+                            .label(tr("Ver", "View"))
+                            .on_click(|_, window, cx| super::about::open_over(window, cx)),
                         cx,
                     ),
                 ],
