@@ -101,3 +101,7 @@ Imports the active OBS profile and scene collection: canvas, encoder, bitrates, 
 
 - Settings: `%APPDATA%\KebiLive\config.json`. It holds your stream keys: don't share it. If it doesn't exist yet, KebiLive starts from Midulive's (`%APPDATA%\Midulive\config.json`) and leaves that one untouched.
 - Log: `%LOCALAPPDATA%\KebiLive\Logs\kebilive.log`.
+
+## Reporting a problem
+
+**Settings → General → Send report** sends what happened to KebiLive's developer, with an optional contact and, if you leave it on, the end of the app's log and a summary of your PC (Windows, CPU, GPU, RAM, scene). The log has no keys or passwords, and your Windows user name is removed before sending. If KebiLive starts using too much memory, it reopens its sources to free it and offers to send a report.
