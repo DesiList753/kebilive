@@ -3291,7 +3291,7 @@ fn source_icon(kind: &SourceKind) -> Icon {
         SourceKind::ChatFeed(_) => AppIcon::MessagesSquare.icon(),
         SourceKind::Browser(_) => lucide("globe"),
         SourceKind::TwitchAlerts(_) => super::twitch_glyph(),
-        SourceKind::Spout(_) => lucide("blend"),
+        SourceKind::Spout(_) => AppIcon::Blend.icon(),
     }
 }
 
@@ -3397,7 +3397,7 @@ impl Dock {
                     .item(item(tr("Navegador (web)", "Browser (web)"), lucide("globe"), dialogs::NewSource::Browser))
                     .item(item(
                         tr("Spout2 (imagen de otro programa)", "Spout2 (image from another app)"),
-                        lucide("blend"),
+                        AppIcon::Blend.icon(),
                         dialogs::NewSource::Spout,
                     ))
             },
