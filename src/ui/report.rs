@@ -103,6 +103,21 @@ impl ReportForm {
     }
 }
 
+/// El tipo de la fuente y, en las que más memoria pueden ocupar, su tamaño
+/// («Imagen 7680×4320», «Navegador 1920×1080 a 30 fps»). Nunca la ruta ni la URL.
+fn source_detail(source: &crate::config::Source) -> String {
+    use crate::config::SourceKind;
+    let label = source.kind.type_label();
+    match &source.kind {
+        SourceKind::Image { path } => match crate::engine::compositor::image_size(path) {
+            Some((w, h)) => format!("{label} {w}×{h}"),
+            None => format!("{label} (no se pudo leer)"),
+        },
+        SourceKind::Browser(page) => format!("{label} {}×{} a {} fps", page.width, page.height, page.fps),
+        _ => label.to_string(),
+    }
+}
+
 /// Datos del equipo para el reporte (sin rutas ni claves).
 fn machine_summary(m: &MainView) -> String {
     use ::platform::process;
@@ -123,7 +138,7 @@ fn machine_summary(m: &MainView) -> String {
     );
     let ram = process::system_memory().map_or_else(|| "?".into(), |(total, free)| format!("{} MB, libres {} MB", total >> 20, free >> 20));
     let video = &m.config.video;
-    let sources: Vec<String> = m.config.active_scene().sources.iter().filter(|s| s.visible).map(|s| s.kind.type_label().to_string()).collect();
+    let sources: Vec<String> = m.config.active_scene().sources.iter().filter(|s| s.visible).map(source_detail).collect();
     format!(
         "KebiLive {} · Windows {}\nCPU: {}\nGPU: {gpu}\nRAM: {ram}\nMemoria de KebiLive: {} MB\nLienzo: {}×{} a {} fps\nFuentes visibles: {}\nCapturas abiertas: {}",
         env!("CARGO_PKG_VERSION"),
