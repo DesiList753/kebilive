@@ -3291,6 +3291,7 @@ fn source_icon(kind: &SourceKind) -> Icon {
         SourceKind::ChatFeed(_) => AppIcon::MessagesSquare.icon(),
         SourceKind::Browser(_) => lucide("globe"),
         SourceKind::TwitchAlerts(_) => super::twitch_glyph(),
+        SourceKind::Spout(_) => lucide("blend"),
     }
 }
 
@@ -3394,6 +3395,11 @@ impl Dock {
                     .item(item(tr("Chat individual", "Chat message"), AppIcon::MessageSquare.icon(), dialogs::NewSource::Chat))
                     .item(item(tr("Alertas de Twitch", "Twitch alerts"), super::twitch_glyph(), dialogs::NewSource::TwitchAlerts))
                     .item(item(tr("Navegador (web)", "Browser (web)"), lucide("globe"), dialogs::NewSource::Browser))
+                    .item(item(
+                        tr("Spout2 (VSeeFace, VTube Studio…)", "Spout2 (VSeeFace, VTube Studio…)"),
+                        lucide("blend"),
+                        dialogs::NewSource::Spout,
+                    ))
             },
         );
         let actions = h_flex()

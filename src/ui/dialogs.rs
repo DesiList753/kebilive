@@ -3,7 +3,7 @@
 use super::main_view::{Devices, MainView};
 use super::{AppIcon, palette, parse_hex_color};
 use crate::config::{
-    BROWSER_FPS, BrowserSource, COUNTDOWN_MAX_SECS, ChatBackground, ChatFeed, ChatPlatforms, ChatPreset, Countdown,
+    BROWSER_FPS, BrowserSource, SpoutSource, COUNTDOWN_MAX_SECS, ChatBackground, ChatFeed, ChatPlatforms, ChatPreset, Countdown,
     CountdownFont, CountdownFormat, CountdownState, CountdownWeight, Crop, Effects, Mask, Platform, SourceKind,
     TwitchAlertStyle, now_ms,
 };
@@ -41,6 +41,7 @@ pub enum NewSource {
     Chat,
     Browser,
     TwitchAlerts,
+    Spout,
 }
 
 /// Una opción del selector: título, detalle y la fuente que crearía.
@@ -87,6 +88,11 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
             let (width, height) = m.canvas();
             let browser = BrowserSource { width, height, ..BrowserSource::default() };
             let id = m.add_source(tr("Navegador", "Browser").into(), SourceKind::Browser(browser), cx);
+            edit_source(m, id, window, cx);
+        }
+        NewSource::Spout => {
+            // Ocupa el lienzo: el avatar suele venir a pantalla completa con fondo transparente.
+            let id = m.add_source("Spout2".into(), SourceKind::Spout(SpoutSource::default()), cx);
             edit_source(m, id, window, cx);
         }
         NewSource::Image => {
@@ -258,7 +264,7 @@ fn pick_device(m: &mut MainView, kind: NewSource, found: Devices, window: &mut W
                     title: w.title.clone(),
                     detail: format!("{} · {}×{}", w.app, w.width, w.height),
                     name: format!("{} — {}", w.app, w.title),
-                    kind: SourceKind::Window { window_id: w.id, title: w.title.clone() },
+                    kind: SourceKind::Window { window_id: w.id, title: w.title.clone(), show_cursor: true },
                 })
                 .collect(),
         ),
@@ -873,6 +879,90 @@ impl SourceEditor {
         cx.notify();
     }
 
+    fn update_spout(&mut self, edit: impl FnOnce(&mut SpoutSource), cx: &mut Context<Self>) {
+        let id = self.source_id;
+        self.main
+            .update(cx, |m, cx| {
+                let Some(SourceKind::Spout(spout)) = m.source_mut(id).map(|s| &mut s.kind) else { return };
+                let before = spout.clone();
+                edit(spout);
+                if *spout != before {
+                    m.scene_changed(cx);
+                }
+            })
+            .ok();
+        cx.notify();
+    }
+
+    fn spout_rows(&self, spout: &SpoutSource, cx: &Context<Self>) -> Vec<Div> {
+        let app: &App = cx;
+        let muted = app.theme().muted_foreground;
+        let editor = cx.entity().downgrade();
+        let current = spout.sender.clone();
+        let auto = tr("Automático (el que esté activo)", "Automatic (the active one)");
+        let label = if current.is_empty() { auto.to_string() } else { current.clone() };
+        let picker = Button::new("spout-sender")
+            .outline()
+            .small()
+            .label(label)
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                // Se pregunta al abrir el menú: los programas se abren y se cierran.
+                let mut senders = ::platform::spout::senders();
+                if !current.is_empty() && !senders.contains(&current) {
+                    senders.push(current.clone());
+                }
+                let choose = |name: String| {
+                    let editor = editor.clone();
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        let name = name.clone();
+                        editor.update(cx, |this, cx| this.update_spout(|s| s.sender = name, cx)).ok();
+                    }
+                };
+                menu = menu.item(PopupMenuItem::new(auto).checked(current.is_empty()).on_click(choose(String::new())));
+                if senders.is_empty() {
+                    menu = menu.item(PopupMenuItem::new(tr("Ningún programa comparte imagen ahora", "No app is sharing an image now")).disabled(true));
+                }
+                for sender in senders {
+                    let checked = sender == current;
+                    menu = menu.item(PopupMenuItem::new(sender.clone()).checked(checked).on_click(choose(sender)));
+                }
+                menu
+            });
+        vec![
+            row(
+                tr("Programa", "App"),
+                v_flex().gap_1().child(picker).child(div().text_xs().text_color(muted).child(tr(
+                    "Activa Spout2 en el programa: en VSeeFace, Ajustes generales → «Spout2»; en VTube Studio, ajustes de cámara → «Spout2». Tiene que usar la misma tarjeta gráfica que KebiLive.",
+                    "Turn on Spout2 in the app: in VSeeFace, General settings → \"Spout2\"; in VTube Studio, camera settings → \"Spout2\". It must use the same graphics card as KebiLive.",
+                ))),
+                app,
+            ),
+            row(
+                tr("Imagen", "Image"),
+                v_flex()
+                    .gap_2()
+                    .child(Switch::new("spout-transparency").small().label(tr("Permitir transparencia", "Allow transparency")).checked(spout.transparency).on_change(
+                        cx.listener(|this, on: &bool, _, cx| {
+                            let on = *on;
+                            this.update_spout(|s| s.transparency = on, cx);
+                        }),
+                    ))
+                    .child(Switch::new("spout-premultiplied").small().label(tr("Alfa premultiplicado", "Premultiplied alpha")).checked(spout.premultiplied).disabled(!spout.transparency).on_change(
+                        cx.listener(|this, on: &bool, _, cx| {
+                            let on = *on;
+                            this.update_spout(|s| s.premultiplied = on, cx);
+                        }),
+                    ))
+                    .child(div().text_xs().text_color(muted).child(tr(
+                        "Si los bordes del avatar salen oscuros o con un halo, cambia «Alfa premultiplicado».",
+                        "If the avatar's edges look dark or have a halo, toggle \"Premultiplied alpha\".",
+                    ))),
+                app,
+            ),
+        ]
+    }
+
     fn set_browser_fps(&mut self, fps: u32, cx: &mut Context<Self>) {
         let id = self.source_id;
         self.main
@@ -1347,7 +1437,9 @@ impl SourceEditor {
         let id = self.source_id;
         self.main
             .update(cx, |m, cx| {
-                if let Some(SourceKind::Display { show_cursor, .. }) = m.source_mut(id).map(|s| &mut s.kind) {
+                if let Some(SourceKind::Display { show_cursor, .. } | SourceKind::Window { show_cursor, .. }) =
+                    m.source_mut(id).map(|s| &mut s.kind)
+                {
                     *show_cursor = on;
                     m.scene_changed(cx);
                 }
@@ -1808,6 +1900,10 @@ impl Render for SourceEditor {
             Some(SourceKind::Browser(b)) => self.browser_rows(b, cx),
             _ => Vec::new(),
         };
+        let spout_rows = match kind {
+            Some(SourceKind::Spout(spout)) => self.spout_rows(spout, cx),
+            _ => Vec::new(),
+        };
         let alert_rows = match kind {
             Some(SourceKind::TwitchAlerts(style)) => self.alert_rows(style, cx),
             _ => Vec::new(),
@@ -1818,6 +1914,15 @@ impl Render for SourceEditor {
             Some(SourceKind::Display { display_id, show_cursor, uuid }) => {
                 Some(self.screen_row(*display_id, uuid.as_deref(), *show_cursor, cx))
             }
+            Some(SourceKind::Window { show_cursor, .. }) => Some(row(
+                tr("Ventana", "Window"),
+                Switch::new("window-cursor")
+                    .small()
+                    .label(tr("Mostrar cursor", "Show cursor"))
+                    .checked(*show_cursor)
+                    .on_change(cx.listener(|this, on: &bool, _, cx| this.set_cursor(*on, cx))),
+                cx,
+            )),
             _ => None,
         };
         let app: &App = cx;
@@ -1828,6 +1933,7 @@ impl Render for SourceEditor {
             .children(countdown_rows)
             .children(chat_rows)
             .children(alert_rows)
+            .children(spout_rows)
             .when_some(self.text.as_ref(), |el, text| el.child(row(tr("Texto", "Text"), Input::new(text), app)))
             .when(!is_countdown, |el| {
                 el.when_some(self.font_size.as_ref(), |el, size| el.child(row(tr("Tamaño (px)", "Size (px)"), Input::new(size), app)))

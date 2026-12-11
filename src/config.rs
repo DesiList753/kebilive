@@ -852,7 +852,13 @@ pub enum SourceKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         uuid: Option<String>,
     },
-    Window { window_id: u32, title: String },
+    Window {
+        window_id: u32,
+        title: String,
+        /// Dibuja el puntero cuando está sobre la ventana.
+        #[serde(default = "yes")]
+        show_cursor: bool,
+    },
     Camera { device_id: String },
     Image { path: String },
     /// Archivo de vídeo; su audio entra en la mezcla salvo que esté silenciado.
@@ -874,6 +880,26 @@ pub enum SourceKind {
     Browser(BrowserSource),
     /// Suscripciones y regalos de Twitch: sólo salen en la emisión de Twitch.
     TwitchAlerts(TwitchAlertStyle),
+    /// Imagen que comparte otro programa por Spout2 (VSeeFace, VTube Studio…),
+    /// con su transparencia y sin capturar su ventana.
+    Spout(SpoutSource),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpoutSource {
+    /// Nombre del emisor. Vacío: el que esté activo (o el primero que haya).
+    pub sender: String,
+    /// Respeta la transparencia de la imagen; si no, se ve opaca.
+    pub transparency: bool,
+    /// El emisor ya entrega el alfa premultiplicado (casi ninguno lo hace).
+    pub premultiplied: bool,
+}
+
+impl Default for SpoutSource {
+    fn default() -> Self {
+        Self { sender: String::new(), transparency: true, premultiplied: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1304,6 +1330,7 @@ impl SourceKind {
                 | SourceKind::Image { .. }
                 | SourceKind::Video { .. }
                 | SourceKind::Browser(_)
+                | SourceKind::Spout(_)
         )
     }
 
@@ -1326,6 +1353,7 @@ impl SourceKind {
             SourceKind::ChatFeed(_) => "Chat",
             SourceKind::Browser(_) => tr("Navegador", "Browser"),
             SourceKind::TwitchAlerts(_) => tr("Alertas", "Alerts"),
+            SourceKind::Spout(_) => "Spout2",
         }
     }
 }

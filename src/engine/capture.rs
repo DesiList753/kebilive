@@ -1,7 +1,7 @@
 //! Tipos comunes de captura de vídeo.
 
 use super::sys::PixelBuffer;
-use crate::config::{BrowserSource, SourceKind};
+use crate::config::{BrowserSource, SourceKind, SpoutSource};
 use parking_lot::{Condvar, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::VecDeque;
@@ -39,12 +39,14 @@ impl DisplayRef {
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum CaptureKey {
     Display { display: DisplayRef, cursor: bool },
-    Window(u32),
+    Window { id: u32, cursor: bool },
     Camera(String),
     /// Archivo de vídeo (las fuentes con la misma ruta comparten reproducción).
     Video(String),
     /// Página web: las fuentes con la misma URL, tamaño, fps y CSS comparten página.
     Browser(BrowserSource),
+    /// Emisor de Spout2: las fuentes con el mismo emisor y ajustes comparten recepción.
+    Spout(SpoutSource),
 }
 
 impl CaptureKey {
@@ -53,10 +55,11 @@ impl CaptureKey {
             SourceKind::Display { display_id, show_cursor, uuid } => {
                 Some(CaptureKey::Display { display: DisplayRef::of(*display_id, uuid.as_deref()), cursor: *show_cursor })
             }
-            SourceKind::Window { window_id, .. } => Some(CaptureKey::Window(*window_id)),
+            SourceKind::Window { window_id, show_cursor, .. } => Some(CaptureKey::Window { id: *window_id, cursor: *show_cursor }),
             SourceKind::Camera { device_id } => Some(CaptureKey::Camera(device_id.clone())),
             SourceKind::Video { path, .. } => Some(CaptureKey::Video(path.clone())),
             SourceKind::Browser(browser) => Some(CaptureKey::Browser(browser.clone())),
+            SourceKind::Spout(spout) => Some(CaptureKey::Spout(spout.clone())),
             _ => None,
         }
     }

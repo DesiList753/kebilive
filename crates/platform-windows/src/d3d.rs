@@ -186,7 +186,7 @@ impl Device {
     }
 
     /// En `adapter` o, sin él, en la GPU por defecto de Windows.
-    fn create_on(adapter: Option<&IDXGIAdapter>) -> windows::core::Result<Self> {
+    pub(crate) fn create_on(adapter: Option<&IDXGIAdapter>) -> windows::core::Result<Self> {
         let (mut device, mut context) = (None, None);
         // Con un adaptador concreto, Direct3D pide el tipo «desconocido».
         let driver = if adapter.is_some() { D3D_DRIVER_TYPE_UNKNOWN } else { D3D_DRIVER_TYPE_HARDWARE };
@@ -273,7 +273,7 @@ impl Drop for ContextLock<'_> {
 pub struct Texture {
     pub(crate) texture: ID3D11Texture2D,
     view: ID3D11ShaderResourceView,
-    target: Option<ID3D11RenderTargetView>,
+    pub(crate) target: Option<ID3D11RenderTargetView>,
     width: u32,
     height: u32,
     device: Arc<Device>,
@@ -909,7 +909,7 @@ float4 unpack(float4 position : SV_Position) : SV_Target {
 }
 ";
 
-fn compile(source: &str, entry: &std::ffi::CStr, profile: &std::ffi::CStr) -> windows::core::Result<ID3DBlob> {
+pub(crate) fn compile(source: &str, entry: &std::ffi::CStr, profile: &std::ffi::CStr) -> windows::core::Result<ID3DBlob> {
     let (mut code, mut errors) = (None, None);
     // SAFETY: el código fuente y los nombres viven durante la llamada y los
     // punteros de salida apuntan a `Option` locales.
@@ -942,7 +942,7 @@ fn compile(source: &str, entry: &std::ffi::CStr, profile: &std::ffi::CStr) -> wi
 ///
 /// # Safety
 /// El resultado no puede sobrevivir a `blob` (lo garantiza el préstamo).
-unsafe fn blob_bytes(blob: &ID3DBlob) -> &[u8] {
+pub(crate) unsafe fn blob_bytes(blob: &ID3DBlob) -> &[u8] {
     // SAFETY: el blob es dueño de `GetBufferSize` bytes en `GetBufferPointer`
     // mientras exista.
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) }

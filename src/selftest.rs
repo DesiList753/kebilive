@@ -113,7 +113,7 @@ pub fn run(args: &[String]) -> i32 {
         config.audio.system_enabled = true;
     }
     if let Some(id) = args.iter().position(|a| a == "--window").and_then(|i| args.get(i + 1)) {
-        let window = SourceKind::Window { window_id: id.parse().unwrap_or(0), title: String::new() };
+        let window = SourceKind::Window { window_id: id.parse().unwrap_or(0), title: String::new(), show_cursor: true };
         let mut src = Source::new("Ventana", window, canvas);
         (src.x, src.y, src.w, src.h) = (320.0, 240.0, 900.0, 440.0);
         scene.sources.push(src);

@@ -132,7 +132,7 @@ fn push_block(input: &AudioInput, block: &Block<'_>) {
 #[derive(Clone, Debug)]
 pub enum ScreenTarget {
     Display { display: DisplayRef, cursor: bool },
-    Window(u32),
+    Window { id: u32, cursor: bool },
     /// Sólo audio del sistema.
     SystemAudio,
 }
@@ -146,9 +146,9 @@ impl ScreenTarget {
                 let ids = platform::display::active_displays();
                 Some((Target::Monitor(display.resolve(ids, platform::display::display_uuid)?), *cursor))
             }
-            ScreenTarget::Window(id) => {
+            ScreenTarget::Window { id, cursor } => {
                 let target = Target::Window(*id);
-                platform::capture::target_exists(target).then_some((target, true))
+                platform::capture::target_exists(target).then_some((target, *cursor))
             }
             ScreenTarget::SystemAudio => None,
         }

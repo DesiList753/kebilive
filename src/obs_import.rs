@@ -794,6 +794,16 @@ impl Importer<'_> {
             return Mapped::Unsupported(format!("«{name}» ({hint})"));
         }
         let (saved_title, exe) = obs_window(s["window"].as_str().unwrap_or(""));
+        // Con transparencia es casi siempre un avatar (VSeeFace, VTube Studio…):
+        // una captura de ventana lo traería con fondo; Spout2 lo trae recortado.
+        if game && s["allow_transparency"].as_bool() == Some(true) {
+            let app = if exe.is_empty() { saved_title.as_str() } else { exe.as_str() };
+            self.note(format!(
+                "«{name}»: la captura de juego con transparencia de {app} pasa a ser una fuente Spout2; activa Spout2 en ese programa"
+            ));
+            let opacity = self.opacity(source);
+            return Mapped::Visual { kind: SourceKind::Spout(Default::default()), native: None, crop_factor: (1.0, 1.0), opacity };
+        }
         if game {
             self.note(format!("«{name}»: la captura de juego pasa a ser una captura de ventana"));
         }
@@ -806,7 +816,9 @@ impl Importer<'_> {
             }
         };
         let opacity = self.opacity(source);
-        Mapped::Visual { kind: SourceKind::Window { window_id, title }, native, crop_factor: (1.0, 1.0), opacity }
+        // OBS guarda el cursor como `capture_cursor` en la de juego y `cursor` en la de ventana.
+        let show_cursor = s[if game { "capture_cursor" } else { "cursor" }].as_bool().unwrap_or(true);
+        Mapped::Visual { kind: SourceKind::Window { window_id, title, show_cursor }, native, crop_factor: (1.0, 1.0), opacity }
     }
 
     fn map(&mut self, source: &Value) -> Mapped {
@@ -828,6 +840,13 @@ impl Importer<'_> {
                 self.display_capture(source, display, s["capture_cursor"].as_bool().unwrap_or(true))
             }
             "game_capture" => self.named_window(source),
+            // Complemento Spout2 de OBS: el emisor por su nombre.
+            "spout_capture" => {
+                let sender = s["spoutsenders"].as_str().unwrap_or("").trim().to_string();
+                let spout = crate::config::SpoutSource { sender, ..Default::default() };
+                let opacity = self.opacity(source);
+                visual(SourceKind::Spout(spout), None, (1.0, 1.0), opacity)
+            }
             "window_capture" if s["window"].is_string() => self.named_window(source),
             "screen_capture" | "display_capture" | "window_capture" => {
                 let show_cursor = s["show_cursor"].as_bool().unwrap_or(true);
@@ -844,7 +863,7 @@ impl Importer<'_> {
                         let title = s["window_name"].as_str().unwrap_or("").to_string();
                         self.note(format!("«{name}»: captura de ventana importada; vuelve a elegir la ventana (los ids cambian al reiniciar las apps)"));
                         let opacity = self.opacity(source);
-                        visual(SourceKind::Window { window_id, title }, None, (1.0, 1.0), opacity)
+                        visual(SourceKind::Window { window_id, title, show_cursor }, None, (1.0, 1.0), opacity)
                     }
                     _ => unsupported("captura de aplicación"),
                 }
@@ -1638,6 +1657,9 @@ mod tests {
                 {"name": "Juego", "uuid": "u-game", "id": "game_capture",
                  "settings": {"capture_mode": "window", "window": "Partida guardada - Juego:UnityWndClass:Juego.exe"}},
                 {"name": "Cualquiera", "uuid": "u-any", "id": "game_capture", "settings": {}},
+                {"name": "Avatar", "uuid": "u-avatar", "id": "game_capture", "settings": {
+                    "capture_mode": "window", "allow_transparency": true, "window": "VSeeFace:UnityWndClass:VSeeFace.exe"}},
+                {"name": "VTS", "uuid": "u-vts", "id": "spout_capture", "settings": {"spoutsenders": "VTubeStudioSpout"}},
                 {"name": "Notas", "uuid": "u-notes", "id": "window_capture", "settings": {"window": "Documento#3A notas:Notepad:editor.exe"}},
                 {"name": "Cerrada", "uuid": "u-closed", "id": "window_capture", "settings": {"window": "Otra:Clase:cerrada.exe"}},
                 {"name": "Webcam", "uuid": "u-cam", "id": "dshow_input", "settings": {
@@ -1651,6 +1673,8 @@ mod tests {
                     item("Pantalla", "u-screen", boxed),
                     item("Juego", "u-game", serde_json::json!({})),
                     item("Cualquiera", "u-any", serde_json::json!({})),
+                    item("Avatar", "u-avatar", serde_json::json!({})),
+                    item("VTS", "u-vts", serde_json::json!({})),
                     item("Notas", "u-notes", serde_json::json!({})),
                     item("Cerrada", "u-closed", serde_json::json!({})),
                     item("Webcam", "u-cam", serde_json::json!({})),
@@ -1681,7 +1705,7 @@ mod tests {
 
         let sources = &c.scenes[0].sources;
         let names: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["Pantalla", "Juego", "Notas", "Cerrada", "Webcam", "Móvil", "Rótulo"]);
+        assert_eq!(names, ["Pantalla", "Juego", "Avatar", "VTS", "Notas", "Cerrada", "Webcam", "Móvil", "Rótulo"]);
 
         // La pantalla, por la ruta de su monitor.
         let uuid = Some("00D24A4D-6E2A-4563-8F8E-C9F8EE692AA8".to_string());
@@ -1689,22 +1713,27 @@ mod tests {
         assert_eq!(sources[0].rect(), (0.0, 0.0, 1920.0, 1080.0));
 
         // Las ventanas, por ejecutable y título: la que está abierta ahora, con su tamaño.
-        assert_eq!(sources[1].kind, SourceKind::Window { window_id: 4242, title: "Partida guardada - Juego".into() });
+        assert_eq!(sources[1].kind, SourceKind::Window { window_id: 4242, title: "Partida guardada - Juego".into(), show_cursor: true });
         assert_eq!(sources[1].rect(), (0.0, 0.0, 1600.0, 900.0));
-        assert_eq!(sources[2].kind, SourceKind::Window { window_id: 4242, title: "Documento: notas".into() });
-        assert_eq!(sources[3].kind, SourceKind::Window { window_id: 0, title: "Otra".into() });
+        assert_eq!(sources[4].kind, SourceKind::Window { window_id: 4242, title: "Documento: notas".into(), show_cursor: true });
+        assert_eq!(sources[5].kind, SourceKind::Window { window_id: 0, title: "Otra".into(), show_cursor: true });
+
+        // El avatar con transparencia y el complemento Spout2, como fuentes Spout2.
+        assert_eq!(sources[2].kind, SourceKind::Spout(crate::config::SpoutSource::default()));
+        let SourceKind::Spout(vts) = &sources[3].kind else { panic!("{:?}", sources[3].kind) };
+        assert_eq!(vts.sender, "VTubeStudioSpout");
 
         // Las cámaras: la misma ruta con otra categoría, o el nombre si es virtual.
-        let SourceKind::Camera { device_id } = &sources[4].kind else { panic!("{:?}", sources[4].kind) };
+        let SourceKind::Camera { device_id } = &sources[6].kind else { panic!("{:?}", sources[6].kind) };
         assert!(device_id.starts_with(r"\\?\usb#vid_046d&pid_082d") && device_id.contains("e5323777"), "{device_id}");
-        assert_eq!(sources[4].rect(), (0.0, 0.0, 1280.0, 720.0));
-        let SourceKind::Camera { device_id } = &sources[5].kind else { panic!("{:?}", sources[5].kind) };
+        assert_eq!(sources[6].rect(), (0.0, 0.0, 1280.0, 720.0));
+        let SourceKind::Camera { device_id } = &sources[7].kind else { panic!("{:?}", sources[7].kind) };
         assert!(device_id.starts_with(r"\\?\root#image"), "{device_id}");
 
-        assert_eq!(sources[6].kind, SourceKind::Text { text: "Hola".into(), size: 64.0, rgb: 0xFF0000 });
-        assert_eq!((sources[6].opacity, sources[6].rect()), (0.5, (0.0, 0.0, 400.0, 100.0)));
+        assert_eq!(sources[8].kind, SourceKind::Text { text: "Hola".into(), size: 64.0, rgb: 0xFF0000 });
+        assert_eq!((sources[8].opacity, sources[8].rect()), (0.5, (0.0, 0.0, 400.0, 100.0)));
 
-        for expected in ["Cualquiera", "cerrada.exe", "captura de juego pasa a ser", "Arial"] {
+        for expected in ["Cualquiera", "cerrada.exe", "captura de juego pasa a ser", "Arial", "pasa a ser una fuente Spout2"] {
             assert!(notes.contains(expected), "falta «{expected}» en las notas:\n{notes}");
         }
         assert!(!notes.contains("Webcam") && !notes.contains("Móvil") && !notes.contains("«Pantalla»"), "{notes}");

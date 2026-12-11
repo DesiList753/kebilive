@@ -1442,10 +1442,11 @@ impl Engine {
             .keys()
             .map(|key| match key {
                 CaptureKey::Display { .. } => "pantalla",
-                CaptureKey::Window(_) => "ventana",
+                CaptureKey::Window { .. } => "ventana",
                 CaptureKey::Camera(_) => "cámara",
                 CaptureKey::Video(_) => "vídeo",
                 CaptureKey::Browser(_) => "navegador",
+                CaptureKey::Spout(_) => "spout",
             })
             .collect();
         kinds.sort_unstable();
@@ -1942,7 +1943,7 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
         let started = session.as_ref().map(|s| s.started);
         let any_live = live.iter().any(Option::is_some);
         let keep_display = any_live
-            && last_slots.iter().any(|(key, _)| matches!(key, CaptureKey::Display { .. } | CaptureKey::Window(_)));
+            && last_slots.iter().any(|(key, _)| matches!(key, CaptureKey::Display { .. } | CaptureKey::Window { .. }));
         if any_live != live_activity.is_some()
             || live_activity.as_ref().is_some_and(|a: &LiveActivity| a.keeps_display != keep_display)
         {
@@ -2471,7 +2472,7 @@ fn only_visible_inputs_and_completed_masks_invalidate_each_canvas() {
 
     let size = (1280, 720);
     let mut scene = Scene::new("Captura compartida");
-    let mut raw = Source::new("Original", SourceKind::Window { window_id: 1, title: String::new() }, size);
+    let mut raw = Source::new("Original", SourceKind::Window { window_id: 1, title: String::new(), show_cursor: true }, size);
     let mut masked = Source::new("Recortada", raw.kind.clone(), size);
     let mut hidden = raw.layout(Canvas::Main);
     hidden.visible = false;
@@ -2483,7 +2484,7 @@ fn only_visible_inputs_and_completed_masks_invalidate_each_canvas() {
     let scene = Arc::new(scene);
     let raw = Arc::<FrameSlot>::default();
     let mask = Arc::<MaskedSlot>::default();
-    let slots = HashMap::from([(CaptureKey::Window(1), CaptureSlot { raw: raw.clone(), mask: Some(mask.clone()) })]);
+    let slots = HashMap::from([(CaptureKey::Window { id: 1, cursor: true }, CaptureSlot { raw: raw.clone(), mask: Some(mask.clone()) })]);
     let mut main = RenderScene::resolve(&scene, Canvas::Main, size, &slots);
     let mut vertical = RenderScene::resolve(&scene, Canvas::Vertical, size, &slots);
     let frame = test_frame::bgra(16, 16);
@@ -2505,10 +2506,10 @@ fn covered_capture_only_invalidates_on_resize_and_resumes_on_reveal() {
 
     let size = (128, 72);
     let mut scene = Scene::new("Cartela sobre vídeo");
-    scene.sources.push(Source::new("Vídeo", SourceKind::Window { window_id: 1, title: String::new() }, size));
+    scene.sources.push(Source::new("Vídeo", SourceKind::Window { window_id: 1, title: String::new(), show_cursor: true }, size));
     scene.sources.push(Source::new("Cartela", SourceKind::Color { rgb: 0 }, size));
     let raw = Arc::<FrameSlot>::default();
-    let slots = HashMap::from([(CaptureKey::Window(1), CaptureSlot { raw: raw.clone(), mask: None })]);
+    let slots = HashMap::from([(CaptureKey::Window { id: 1, cursor: true }, CaptureSlot { raw: raw.clone(), mask: None })]);
     let mut scene = Arc::new(scene);
     let mut render = RenderScene::resolve(&scene, Canvas::Main, size, &slots);
     let frame = |w| test_frame::bgra(w, 16);
@@ -2703,7 +2704,7 @@ fn live_keeps_captures_of_other_scenes_open() {
     let mut cfg = Config::default();
     cfg.audio.mic_enabled = false;
     cfg.audio.system_enabled = false;
-    let window = |id| Source::new("Ventana", SourceKind::Window { window_id: id, title: String::new() }, (1920, 1080));
+    let window = |id| Source::new("Ventana", SourceKind::Window { window_id: id, title: String::new(), show_cursor: true }, (1920, 1080));
     let mut hidden = window(3);
     hidden.visible = false;
     let mut other = Scene::new("Otra");
@@ -2717,20 +2718,20 @@ fn live_keeps_captures_of_other_scenes_open() {
         keys
     };
     engine.set_scene(&cfg.scenes[0]);
-    assert_eq!(open(), [CaptureKey::Window(1)]);
+    assert_eq!(open(), [CaptureKey::Window { id: 1, cursor: true }]);
     // En directo también la de la otra escena (no la oculta); al terminar se cierra.
     *engine.inner.stream_started.lock() = Some(Instant::now());
     engine.set_scenes(&cfg.scenes);
     engine.set_scene(&cfg.scenes[0]);
-    assert_eq!(open(), [CaptureKey::Window(1), CaptureKey::Window(2)]);
+    assert_eq!(open(), [CaptureKey::Window { id: 1, cursor: true }, CaptureKey::Window { id: 2, cursor: true }]);
     engine.set_scene(&cfg.scenes[1]);
-    assert_eq!(open(), [CaptureKey::Window(1), CaptureKey::Window(2)]);
+    assert_eq!(open(), [CaptureKey::Window { id: 1, cursor: true }, CaptureKey::Window { id: 2, cursor: true }]);
     engine.stop_stream();
     while engine.in_transition() {
         std::thread::sleep(Duration::from_millis(10));
     }
     engine.inner.sync_captures();
-    assert_eq!(open(), [CaptureKey::Window(2)]);
+    assert_eq!(open(), [CaptureKey::Window { id: 2, cursor: true }]);
     engine.shutdown();
 }
 
@@ -2740,16 +2741,16 @@ fn restarting_captures_reopens_the_same_ones() {
     let mut cfg = Config::default();
     cfg.audio.mic_enabled = false;
     cfg.audio.system_enabled = false;
-    let window = |id| Source::new("Ventana", SourceKind::Window { window_id: id, title: String::new() }, (1920, 1080));
+    let window = |id| Source::new("Ventana", SourceKind::Window { window_id: id, title: String::new(), show_cursor: true }, (1920, 1080));
     cfg.scenes[0].sources = vec![window(1), window(2)];
     let (engine, _preview) = Engine::new(&cfg);
     engine.set_scene(&cfg.scenes[0]);
     let slot = |key: &CaptureKey| engine.inner.captures.lock().get(key).map(|e| Arc::as_ptr(&e.slot));
-    let before = slot(&CaptureKey::Window(1));
+    let before = slot(&CaptureKey::Window { id: 1, cursor: true });
     assert_eq!(engine.capture_summary(), "ventana×2");
     engine.restart_captures();
     assert_eq!(engine.capture_summary(), "ventana×2");
     // Es otra captura: la anterior se soltó.
-    assert!(before.is_some() && slot(&CaptureKey::Window(1)) != before);
+    assert!(before.is_some() && slot(&CaptureKey::Window { id: 1, cursor: true }) != before);
     engine.shutdown();
 }

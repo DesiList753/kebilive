@@ -384,7 +384,8 @@ impl Compositor {
                 | SourceKind::Window { .. }
                 | SourceKind::Camera { .. }
                 | SourceKind::Video { .. }
-                | SourceKind::Browser(_) => {
+                | SourceKind::Browser(_)
+                | SourceKind::Spout(_) => {
                     let live = frame_for(index);
                     person = live.as_ref().and_then(|s| s.person.as_ref()?.texture().cloned());
                     live.and_then(|s| self.texture_of(&s.frame))
@@ -742,7 +743,7 @@ mod tests {
         let mut scene = Scene::new("Prueba");
         // Fondo rojo y, encima, una «captura» verde en la mitad derecha.
         scene.sources.push(Source::new("Fondo", SourceKind::Color { rgb: 0xFF0000 }, (64, 32)));
-        let mut capture = Source::new("Captura", SourceKind::Window { window_id: 1, title: String::new() }, (64, 32));
+        let mut capture = Source::new("Captura", SourceKind::Window { window_id: 1, title: String::new(), show_cursor: true }, (64, 32));
         capture.set_rect((32.0, 0.0, 32.0, 32.0));
         scene.sources.push(capture);
         let pixels: Vec<u8> = [0, 255, 0, 255].repeat(16 * 16);

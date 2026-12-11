@@ -22,6 +22,8 @@ pub mod devices;
 pub mod media;
 #[path = "windows/segment.rs"]
 pub mod segment;
+#[path = "windows/spout.rs"]
+pub mod spout;
 #[path = "windows/video_encoder.rs"]
 pub mod video_encoder;
 
@@ -55,8 +57,8 @@ pub fn start_capture(
             let target = ScreenTarget::Display { display: display.clone(), cursor: *cursor };
             Arc::new(ScreenCapture::start(target, Some(slot), None, video, Some(consuming.clone())))
         }
-        CaptureKey::Window(id) => {
-            let target = ScreenTarget::Window(*id);
+        CaptureKey::Window { id, cursor } => {
+            let target = ScreenTarget::Window { id: *id, cursor: *cursor };
             Arc::new(ScreenCapture::start(target, Some(slot), None, video, Some(consuming.clone())))
         }
         CaptureKey::Camera(device) => {
@@ -66,6 +68,7 @@ pub fn start_capture(
             Arc::new(media::VideoPlayer::start(path, slot, control.unwrap_or_default(), consuming.clone(), video.fps))
         }
         CaptureKey::Browser(source) => Arc::new(browser::BrowserCapture::start(source, slot, consuming.clone())),
+        CaptureKey::Spout(source) => Arc::new(spout::SpoutCapture::start(source, slot, consuming.clone(), video.fps)),
     }
 }
 
