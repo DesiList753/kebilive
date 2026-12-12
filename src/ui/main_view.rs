@@ -4388,7 +4388,7 @@ impl Dock {
         };
         let divider = || div().h(px(1.)).mx_3().bg(theme.border);
         let speaker = || (AppIcon::Volume.icon(), AppIcon::VolumeOff.icon());
-        // Con el audio del sistema activo, páginas y aplicaciones ya suenan por él.
+        // Con el audio del sistema sonando, páginas y aplicaciones ya van en él.
         let paused = (!audio.separate_channels()).then(|| tr("va en el audio del sistema", "in system audio"));
         let mut body = v_flex()
             .size_full()

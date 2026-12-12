@@ -2883,12 +2883,19 @@ fn app_channels_follow_the_audio_settings() {
     engine.apply_app_audio(&cfg.audio);
     assert_eq!(channels(&engine), (false, vec![(other, "otra".to_string())]));
 
-    // Con el audio del sistema activo no captura ninguno, y vuelven al apagarlo.
+    // Con el audio del sistema sonando no captura ninguno; vuelven al
+    // silenciarlo (así se deja pasar sólo lo elegido) y al apagarlo.
     cfg.audio.web_enabled = true;
     cfg.audio.system_enabled = true;
     engine.apply_app_audio(&cfg.audio);
     assert_eq!(channels(&engine), (false, vec![]));
     assert!(engine.levels().apps.is_empty());
+    cfg.audio.system_muted = true;
+    engine.apply_app_audio(&cfg.audio);
+    assert_eq!(channels(&engine), (true, vec![(other, "otra".to_string())]));
+    cfg.audio.system_muted = false;
+    engine.apply_app_audio(&cfg.audio);
+    assert_eq!(channels(&engine), (false, vec![]));
     cfg.audio.system_enabled = false;
     engine.apply_app_audio(&cfg.audio);
     assert_eq!(channels(&engine), (true, vec![(other, "otra".to_string())]));

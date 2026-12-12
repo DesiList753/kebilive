@@ -571,12 +571,12 @@ pub struct AudioSettings {
     pub system_volume: f32,
     pub system_muted: bool,
     /// El sonido de las fuentes de navegador como canal propio. Con el audio
-    /// del sistema activo ya va en él y este canal no captura.
+    /// del sistema sonando ya va en él y este canal no captura.
     pub web_enabled: bool,
     pub web_volume: f32,
     pub web_muted: bool,
     /// Aplicaciones cuyo sonido es un canal más (también en pausa con el audio
-    /// del sistema activo, que ya las incluye).
+    /// del sistema sonando, que ya las incluye).
     pub apps: Vec<AppAudio>,
 }
 
@@ -605,9 +605,11 @@ impl AppAudio {
 
 impl AudioSettings {
     /// ¿Capturan las aplicaciones y las páginas web por su cuenta? No con el
-    /// audio del sistema activo: ya suenan por él y entrarían dos veces.
+    /// audio del sistema sonando: ya van en él y entrarían dos veces.
+    /// Silenciado no lleva nada, y silenciarlo es justo cómo se deja pasar
+    /// sólo las aplicaciones elegidas.
     pub fn separate_channels(&self) -> bool {
-        !self.system_enabled
+        !self.system_enabled || self.system_muted
     }
 
     /// Añade el canal de `app` si no está ya. Devuelve su id.
@@ -2663,6 +2665,8 @@ mod canvas_tests {
         ]);
         audio.system_enabled = true;
         assert!(!audio.separate_channels(), "con el audio del sistema ya suenan por él");
+        audio.system_muted = true;
+        assert!(audio.separate_channels(), "silenciado no lleva nada: vuelven a capturar por su cuenta");
         // Un canal guardado sin volumen (o de una versión futura con más campos) se lee igual.
         let loaded: AudioSettings = serde_json::from_str(r#"{"apps":[{"id":7,"app":"vlc","extra":1}]}"#).unwrap();
         assert_eq!(loaded.apps, [AppAudio { id: 7, app: "vlc".into(), volume: 1.0, muted: false }]);
