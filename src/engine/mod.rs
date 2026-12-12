@@ -59,8 +59,8 @@ pub fn start_capture(
             let target = ScreenTarget::Display { display: display.clone(), cursor: *cursor };
             Arc::new(ScreenCapture::start(target, Some(slot), None, video, Some(consuming.clone())))
         }
-        CaptureKey::Window { id, cursor } => {
-            let target = ScreenTarget::Window { id: *id, cursor: *cursor };
+        CaptureKey::Window { id, cursor, copy } => {
+            let target = ScreenTarget::Window { id: *id, cursor: *cursor, copy: *copy };
             Arc::new(ScreenCapture::start(target, Some(slot), None, video, Some(consuming.clone())))
         }
         CaptureKey::Camera(device) => {

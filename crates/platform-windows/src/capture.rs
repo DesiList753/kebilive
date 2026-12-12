@@ -4,6 +4,7 @@
 use crate::d3d::{Device, Texture, TexturePool};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Foundation::Metadata::ApiInformation;
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
@@ -162,14 +163,31 @@ pub enum Target {
     Monitor(u32),
     /// `Window::id`.
     Window(u32),
+    /// El contenido de una ventana (`Window::id`) copiando su imagen: sin el
+    /// borde que Windows 10 dibuja al capturar ni barra de título, pero más
+    /// despacio (ver `window_copy`).
+    WindowCopy(u32),
 }
+
+/// ¿Deja este Windows capturar sin marcar lo capturado con un borde amarillo?
+/// Windows 11 sí; Windows 10, no.
+pub fn can_hide_border() -> bool {
+    static KNOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KNOWN.get_or_init(|| {
+        let session = windows::core::h!("Windows.Graphics.Capture.GraphicsCaptureSession");
+        ApiInformation::IsPropertyPresent(session, windows::core::h!("IsBorderRequired")).unwrap_or(false)
+    })
+}
+
+/// Lo más rápido que se copia la imagen de una ventana (30 veces por segundo).
+const COPY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(33);
 
 /// ¿Sigue existiendo lo que se captura?
 pub fn target_exists(target: Target) -> bool {
     match target {
         Target::Monitor(id) => monitors().iter().any(|m| m.id == id),
         // SAFETY: `IsWindow` acepta cualquier valor.
-        Target::Window(id) => unsafe { IsWindow(Some(HWND(id as usize as *mut _))) }.as_bool(),
+        Target::Window(id) | Target::WindowCopy(id) => unsafe { IsWindow(Some(HWND(id as usize as *mut _))) }.as_bool(),
     }
 }
 
@@ -197,6 +215,16 @@ impl CaptureSession {
         let closed = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
         let (device, stop_flag, closed_flag) = (device.clone(), stop.clone(), closed.clone());
+        if let Target::WindowCopy(id) = target {
+            if !target_exists(target) {
+                return None;
+            }
+            let thread = std::thread::Builder::new()
+                .name("kebilive-capture".into())
+                .spawn(move || copy_window(&device, id, cursor, wanted, on_frame, &stop_flag, &closed_flag))
+                .ok()?;
+            return Some(Self { stop, thread: Some(thread), closed });
+        }
         // Un hilo propio mantiene el apartamento de WinRT y la sesión mientras dura.
         let thread = std::thread::Builder::new()
             .name("kebilive-capture".into())
@@ -241,6 +269,46 @@ impl Drop for CaptureSession {
     }
 }
 
+/// Copia la imagen de la ventana `id` cada vez que `wanted` la pide, hasta
+/// que `stop` o hasta que la ventana se cierra.
+fn copy_window(
+    device: &Arc<Device>,
+    id: u32,
+    cursor: bool,
+    wanted: impl Fn() -> bool,
+    on_frame: impl Fn(Arc<Texture>),
+    stop: &AtomicBool,
+    closed: &AtomicBool,
+) {
+    let window = HWND(id as usize as *mut _);
+    let mut copier = crate::window_copy::Copier::new(window);
+    let mut textures = TexturePool::new(false);
+    let mut next = std::time::Instant::now();
+    while !stop.load(Ordering::Relaxed) {
+        // SAFETY: `IsWindow` acepta cualquier valor.
+        if !unsafe { IsWindow(Some(window)) }.as_bool() {
+            closed.store(true, Ordering::Relaxed);
+            break;
+        }
+        let now = std::time::Instant::now();
+        if now < next {
+            std::thread::park_timeout((next - now).min(std::time::Duration::from_millis(50)));
+            continue;
+        }
+        if !wanted() {
+            std::thread::park_timeout(std::time::Duration::from_millis(4));
+            continue;
+        }
+        next = now + COPY_INTERVAL;
+        if let Some((width, height, pixels)) = copier.capture(cursor)
+            && let Some(texture) = textures.next(device, width, height)
+            && texture.write_bgra(pixels, width as usize * 4)
+        {
+            on_frame(texture);
+        }
+    }
+}
+
 /// Los objetos de una captura en marcha.
 pub(crate) struct Running {
     pool: Direct3D11CaptureFramePool,
@@ -279,7 +347,7 @@ fn run(
     let item: GraphicsCaptureItem = unsafe {
         match target {
             Target::Monitor(id) => interop.CreateForMonitor(HMONITOR(id as usize as *mut _))?,
-            Target::Window(id) => interop.CreateForWindow(HWND(id as usize as *mut _))?,
+            Target::Window(id) | Target::WindowCopy(id) => interop.CreateForWindow(HWND(id as usize as *mut _))?,
         }
     };
     run_item(device, &item, cursor, wanted, on_frame, closed)
@@ -361,6 +429,47 @@ mod tests {
             assert!(target_exists(Target::Monitor(first.id)));
         }
         assert!(!target_exists(Target::Window(0)));
+        assert!(!target_exists(Target::WindowCopy(0)));
+    }
+
+    /// Copiar la imagen de una ventana entrega su contenido, opaco, sin pasar
+    /// por la captura del sistema (la que Windows 10 marca con un borde).
+    #[test]
+    fn copies_the_contents_of_a_window() {
+        let Some(device) = Device::shared() else { return };
+        // La ventana visible más grande que no esté minimizada.
+        let window = windows()
+            .into_iter()
+            // SAFETY: `IsIconic` acepta cualquier valor.
+            .filter(|w| !unsafe { IsIconic(HWND(w.id as usize as *mut _)) }.as_bool())
+            .max_by_key(|w| w.width * w.height);
+        let Some(window) = window else { return };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let session = CaptureSession::start(&device, Target::WindowCopy(window.id), false, || true, move |frame| {
+            let _ = tx.send(frame);
+        })
+        .expect("la ventana existe");
+        let Ok(frame) = rx.recv_timeout(std::time::Duration::from_secs(5)) else {
+            // Hay ventanas que no se dejan copiar (protegidas, de otro escritorio).
+            eprintln!("«{}» no entregó imagen", window.app);
+            return;
+        };
+        let pixels = frame.read_bgra().unwrap();
+        eprintln!("«{}»: {}×{} copiados (ventana de {}×{})", window.app, frame.width(), frame.height(), window.width, window.height);
+        assert!(frame.width() > 0 && frame.width() <= window.width + 16 && frame.height() <= window.height + 16);
+        assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] == 255), "la imagen llega opaca");
+        let lit = pixels.chunks_exact(4).filter(|pixel| pixel[..3].iter().any(|&c| c > 16)).count();
+        eprintln!("con imagen: {} % de los píxeles", lit * 100 / (pixels.len() / 4).max(1));
+        // Sigue entregando, a no más de 30 por segundo.
+        let started = std::time::Instant::now();
+        let mut frames = 0;
+        while started.elapsed() < std::time::Duration::from_millis(500) {
+            frames += rx.recv_timeout(std::time::Duration::from_millis(100)).is_ok() as u32;
+        }
+        assert!((1..=17).contains(&frames), "{frames} imágenes en medio segundo");
+        assert!(!session.is_closed());
+        assert!(!target_exists(Target::WindowCopy(0)));
+        eprintln!("¿este Windows captura sin borde? {}", can_hide_border());
     }
 
     #[test]

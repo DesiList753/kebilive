@@ -912,6 +912,10 @@ pub enum SourceKind {
         /// Dibuja el puntero cuando está sobre la ventana.
         #[serde(default = "yes")]
         show_cursor: bool,
+        /// Copia la imagen de la ventana en vez de capturarla: sin el borde
+        /// amarillo de Windows 10 ni barra de título, hasta 30 veces por segundo.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        borderless: bool,
     },
     Camera { device_id: String },
     Image { path: String },
@@ -2635,6 +2639,20 @@ mod canvas_tests {
         // Un canal guardado sin volumen (o de una versión futura con más campos) se lee igual.
         let loaded: AudioSettings = serde_json::from_str(r#"{"apps":[{"id":7,"app":"vlc","extra":1}]}"#).unwrap();
         assert_eq!(loaded.apps, [AppAudio { id: 7, app: "vlc".into(), volume: 1.0, muted: false }]);
+    }
+
+    #[test]
+    fn window_sources_copy_their_image_only_when_asked() {
+        use crate::engine::capture::CaptureKey;
+        let kind: SourceKind = serde_json::from_str(r#"{"Window":{"window_id":7,"title":"Juego"}}"#).unwrap();
+        assert_eq!(kind, SourceKind::Window { window_id: 7, title: "Juego".into(), show_cursor: true, borderless: false });
+        assert!(!serde_json::to_string(&kind).unwrap().contains("borderless"), "apagado no se guarda");
+        assert_eq!(CaptureKey::for_source(&kind), Some(CaptureKey::Window { id: 7, cursor: true, copy: false }));
+        // Sin borde: otra captura (la imagen se copia) y se conserva al guardar.
+        let kind = SourceKind::Window { window_id: 7, title: "Juego".into(), show_cursor: false, borderless: true };
+        let saved = serde_json::to_string(&kind).unwrap();
+        assert_eq!(serde_json::from_str::<SourceKind>(&saved).unwrap(), kind);
+        assert_eq!(CaptureKey::for_source(&kind), Some(CaptureKey::Window { id: 7, cursor: false, copy: true }));
     }
 
     #[test]

@@ -39,7 +39,8 @@ impl DisplayRef {
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum CaptureKey {
     Display { display: DisplayRef, cursor: bool },
-    Window { id: u32, cursor: bool },
+    /// `copy`: copiando su imagen (ver `SourceKind::Window::borderless`).
+    Window { id: u32, cursor: bool, copy: bool },
     Camera(String),
     /// Archivo de vídeo (las fuentes con la misma ruta comparten reproducción).
     Video(String),
@@ -55,7 +56,9 @@ impl CaptureKey {
             SourceKind::Display { display_id, show_cursor, uuid } => {
                 Some(CaptureKey::Display { display: DisplayRef::of(*display_id, uuid.as_deref()), cursor: *show_cursor })
             }
-            SourceKind::Window { window_id, show_cursor, .. } => Some(CaptureKey::Window { id: *window_id, cursor: *show_cursor }),
+            SourceKind::Window { window_id, show_cursor, borderless, .. } => {
+                Some(CaptureKey::Window { id: *window_id, cursor: *show_cursor, copy: *borderless })
+            }
             SourceKind::Camera { device_id } => Some(CaptureKey::Camera(device_id.clone())),
             SourceKind::Video { path, .. } => Some(CaptureKey::Video(path.clone())),
             SourceKind::Browser(browser) => Some(CaptureKey::Browser(browser.clone())),

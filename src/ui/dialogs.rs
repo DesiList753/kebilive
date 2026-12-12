@@ -274,7 +274,7 @@ fn pick_device(m: &mut MainView, kind: NewSource, found: Devices, window: &mut W
                     title: w.title.clone(),
                     detail: format!("{} · {}×{}", w.app, w.width, w.height),
                     name: format!("{} — {}", w.app, w.title),
-                    kind: SourceKind::Window { window_id: w.id, title: w.title.clone(), show_cursor: true },
+                    kind: SourceKind::Window { window_id: w.id, title: w.title.clone(), show_cursor: true, borderless: false },
                 }))
                 .collect(),
         ),
@@ -1479,6 +1479,19 @@ impl SourceEditor {
         cx.notify();
     }
 
+    fn set_borderless(&mut self, on: bool, cx: &mut Context<Self>) {
+        let id = self.source_id;
+        self.main
+            .update(cx, |m, cx| {
+                if let Some(SourceKind::Window { borderless, .. }) = m.source_mut(id).map(|s| &mut s.kind) {
+                    *borderless = on;
+                    m.scene_changed(cx);
+                }
+            })
+            .ok();
+        cx.notify();
+    }
+
     fn load_cameras(cx: &mut Context<Self>) -> Task<()> {
         let load = cx.background_spawn(async { devices::list_cameras() });
         cx.spawn(async move |this, cx| {
@@ -1945,12 +1958,33 @@ impl Render for SourceEditor {
             Some(SourceKind::Display { display_id, show_cursor, uuid }) => {
                 Some(self.screen_row(*display_id, uuid.as_deref(), *show_cursor, cx))
             }
-            Some(SourceKind::Window { show_cursor, .. }) => {
+            Some(SourceKind::Window { show_cursor, borderless, .. }) => {
                 let cursor = Switch::new("window-cursor")
                     .small()
                     .label(tr("Mostrar cursor", "Show cursor"))
                     .checked(*show_cursor)
                     .on_change(cx.listener(|this, on: &bool, _, cx| this.set_cursor(*on, cx)));
+                // Windows 11 ya captura sin borde: la opción sólo hace falta
+                // en Windows 10 (o si la fuente ya la trae activada).
+                let border = (*borderless || !::platform::capture::can_hide_border()).then(|| {
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            Switch::new("window-borderless")
+                                .small()
+                                .label(tr("Sin borde amarillo", "No yellow border"))
+                                .checked(*borderless)
+                                .on_change(cx.listener(|this, on: &bool, _, cx| this.set_borderless(*on, cx))),
+                        )
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(tr(
+                            "Windows 10 marca con un borde amarillo la ventana que se captura. Así se copia su imagen de otra \
+                             forma: sin borde ni barra de título, a 30 fps como mucho. Si la ventana sale en negro (algunos \
+                             juegos a pantalla completa), apágalo.",
+                            "Windows 10 draws a yellow border around a captured window. This copies its image another \
+                             way: no border or title bar, at 30 fps at most. If the window shows up black (some full \
+                             screen games), turn it off.",
+                        )))
+                });
                 let spout = self.spout_sender.clone().map(|sender| {
                     let label = trf!("Usar Spout2 de «{sender}»", "Use Spout2 from “{sender}”");
                     v_flex()
@@ -1963,7 +1997,7 @@ impl Render for SourceEditor {
                             "This app shares its image through Spout2: it arrives with transparency and no title bar or borders.",
                         )))
                 });
-                Some(row(tr("Ventana", "Window"), v_flex().gap_2().child(cursor).children(spout), cx))
+                Some(row(tr("Ventana", "Window"), v_flex().gap_2().child(cursor).children(border).children(spout), cx))
             }
             _ => None,
         };
