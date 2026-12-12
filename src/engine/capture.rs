@@ -40,7 +40,8 @@ impl DisplayRef {
 pub enum CaptureKey {
     Display { display: DisplayRef, cursor: bool },
     /// `copy`: copiando su imagen (ver `SourceKind::Window::borderless`).
-    Window { id: u32, cursor: bool, copy: bool },
+    /// `title` y `app`: con qué reencontrarla si `id` ya no existe.
+    Window { id: u32, cursor: bool, copy: bool, title: String, app: String },
     Camera(String),
     /// Archivo de vídeo (las fuentes con la misma ruta comparten reproducción).
     Video(String),
@@ -50,15 +51,54 @@ pub enum CaptureKey {
     Spout(SpoutSource),
 }
 
+/// Entre `windows` (título y aplicación de cada una), la que se guardó con
+/// ese título y esa aplicación: la de la aplicación `app` con ese título o, si
+/// no, otra de la misma. Sin aplicación guardada, sólo vale el título.
+pub fn best_window<'a>(windows: impl Iterator<Item = (&'a str, &'a str)>, title: &str, app: &str) -> Option<usize> {
+    let app = app.to_ascii_lowercase();
+    let app = app.strip_suffix(".exe").unwrap_or(&app);
+    let mut same_app = None;
+    for (index, (found_title, found_app)) in windows.enumerate() {
+        let from_app = !app.is_empty() && found_app.eq_ignore_ascii_case(app);
+        if found_title == title && (from_app || app.is_empty()) {
+            return Some(index);
+        }
+        if from_app && same_app.is_none() {
+            same_app = Some(index);
+        }
+    }
+    same_app
+}
+
+/// La ventana que hay que capturar ahora: la guardada (`id`) si sigue
+/// existiendo y es de la misma aplicación (`current_app` es la de `id` ahora,
+/// `None` si ya no existe); si no, la que mejor case entre las abiertas
+/// (`open`: id, título y aplicación). Así una fuente sigue a su aplicación
+/// cuando se cierra y se vuelve a abrir, y no captura otra ventana que haya
+/// heredado el mismo identificador.
+pub fn resolve_window(id: u32, current_app: Option<&str>, title: &str, app: &str, open: &[(u32, String, String)]) -> Option<u32> {
+    if current_app.is_some_and(|current| app.is_empty() || current.eq_ignore_ascii_case(app)) {
+        return Some(id);
+    }
+    if title.is_empty() && app.is_empty() {
+        return None;
+    }
+    best_window(open.iter().map(|(_, title, app)| (title.as_str(), app.as_str())), title, app).map(|at| open[at].0)
+}
+
 impl CaptureKey {
     pub fn for_source(kind: &SourceKind) -> Option<Self> {
         match kind {
             SourceKind::Display { display_id, show_cursor, uuid } => {
                 Some(CaptureKey::Display { display: DisplayRef::of(*display_id, uuid.as_deref()), cursor: *show_cursor })
             }
-            SourceKind::Window { window_id, show_cursor, borderless, .. } => {
-                Some(CaptureKey::Window { id: *window_id, cursor: *show_cursor, copy: *borderless })
-            }
+            SourceKind::Window { window_id, show_cursor, borderless, title, app } => Some(CaptureKey::Window {
+                id: *window_id,
+                cursor: *show_cursor,
+                copy: *borderless,
+                title: title.clone(),
+                app: app.clone(),
+            }),
             SourceKind::Camera { device_id } => Some(CaptureKey::Camera(device_id.clone())),
             SourceKind::Video { path, .. } => Some(CaptureKey::Video(path.clone())),
             SourceKind::Browser(browser) => Some(CaptureKey::Browser(browser.clone())),
@@ -213,5 +253,33 @@ mod tests {
     fn wait_newer_times_out_without_frames() {
         let slot = FrameSlot::default();
         assert!(slot.wait_newer(0, Duration::from_millis(5)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::resolve_window;
+
+    #[test]
+    fn a_window_source_follows_its_app_when_it_reopens() {
+        let open = |list: &[(u32, &str, &str)]| -> Vec<(u32, String, String)> {
+            list.iter().map(|(id, title, app)| (*id, title.to_string(), app.to_string())).collect()
+        };
+        let now = open(&[(10, "Notas", "editor"), (20, "League of Legends", "LeagueClientUx"), (30, "Otra cosa", "LeagueClientUx")]);
+        // Sigue abierta: la guardada, sin mirar las demás.
+        assert_eq!(resolve_window(7, Some("leagueclientux"), "League of Legends", "LeagueClientUx", &now), Some(7));
+        // El cliente se cerró y se abrió de nuevo: la ventana de ahora, por aplicación y título.
+        assert_eq!(resolve_window(7, None, "League of Legends", "LeagueClientUx", &now), Some(20));
+        // Con otro título, otra ventana de la misma aplicación.
+        assert_eq!(resolve_window(7, None, "Inicio", "LeagueClientUx", &now), Some(20));
+        // Windows reutilizó el identificador para una ventana de otra aplicación: no se captura esa.
+        assert_eq!(resolve_window(10, Some("editor"), "League of Legends", "LeagueClientUx", &now), Some(20));
+        // Sin aplicación guardada (fuentes antiguas renombradas) sólo vale el título exacto.
+        assert_eq!(resolve_window(7, None, "Notas", "", &now), Some(10));
+        assert_eq!(resolve_window(7, None, "Nota", "", &now), None);
+        assert_eq!(resolve_window(7, Some("lo que sea"), "Notas", "", &now), Some(7));
+        // Cerrada y sin nada con que buscarla, o con la aplicación cerrada: nada todavía.
+        assert_eq!(resolve_window(7, None, "", "", &now), None);
+        assert_eq!(resolve_window(7, None, "League of Legends", "LeagueClientUx", &open(&[(10, "Notas", "editor")])), None);
     }
 }

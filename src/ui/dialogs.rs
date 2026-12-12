@@ -274,7 +274,7 @@ fn pick_device(m: &mut MainView, kind: NewSource, found: Devices, window: &mut W
                     title: w.title.clone(),
                     detail: format!("{} · {}×{}", w.app, w.width, w.height),
                     name: format!("{} — {}", w.app, w.title),
-                    kind: SourceKind::Window { window_id: w.id, title: w.title.clone(), show_cursor: true, borderless: false },
+                    kind: SourceKind::Window { window_id: w.id, title: w.title.clone(), show_cursor: true, borderless: false, app: w.app.clone() },
                 }))
                 .collect(),
         ),

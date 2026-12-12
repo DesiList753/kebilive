@@ -132,7 +132,7 @@ pub(super) fn push_block(input: &AudioInput, block: &Block<'_>) {
 #[derive(Clone, Debug)]
 pub enum ScreenTarget {
     Display { display: DisplayRef, cursor: bool },
-    Window { id: u32, cursor: bool, copy: bool },
+    Window { id: u32, cursor: bool, copy: bool, title: String, app: String },
     /// Sólo audio del sistema.
     SystemAudio,
 }
@@ -146,9 +146,19 @@ impl ScreenTarget {
                 let ids = platform::display::active_displays();
                 Some((Target::Monitor(display.resolve(ids, platform::display::display_uuid)?), *cursor))
             }
-            ScreenTarget::Window { id, cursor, copy } => {
-                let target = if *copy { Target::WindowCopy(*id) } else { Target::Window(*id) };
-                platform::capture::target_exists(target).then_some((target, *cursor))
+            ScreenTarget::Window { id, cursor, copy, title, app } => {
+                // La guardada o, si la aplicación se cerró y volvió a abrirse, la de ahora.
+                let current = platform::capture::target_exists(Target::Window(*id))
+                    .then(|| platform::capture::window_app(*id).unwrap_or_default());
+                let open: Vec<(u32, String, String)> = match &current {
+                    Some(current) if app.is_empty() || current.eq_ignore_ascii_case(app) => Vec::new(),
+                    _ => platform::capture::windows().into_iter().map(|w| (w.id, w.title, w.app)).collect(),
+                };
+                let found = crate::engine::capture::resolve_window(*id, current.as_deref(), title, app, &open)?;
+                if found != *id {
+                    log::info!("La ventana de «{title}» ({app}) se abrió de nuevo: se captura la actual");
+                }
+                Some((if *copy { Target::WindowCopy(found) } else { Target::Window(found) }, *cursor))
             }
             ScreenTarget::SystemAudio => None,
         }
@@ -399,6 +409,24 @@ impl Drop for AvCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Una fuente guardada con el identificador de una ventana que ya no
+    /// existe encuentra la que su aplicación tiene abierta ahora.
+    #[test]
+    fn a_window_that_no_longer_exists_is_found_again_by_app_and_title() {
+        let Some(open) = platform::capture::windows().into_iter().find(|w| !w.app.is_empty()) else { return };
+        let target = |id: u32, title: &str, app: &str| {
+            ScreenTarget::Window { id, cursor: true, copy: false, title: title.into(), app: app.into() }.resolve()
+        };
+        // La primera ventana de la lista con ese título y esa aplicación (puede haber varias iguales).
+        let expected = platform::capture::windows().into_iter().find(|w| w.title == open.title && w.app == open.app).map(|w| w.id);
+        assert_eq!(target(0, &open.title, &open.app).map(|found| found.0), expected.map(Target::Window));
+        // Mientras exista y sea de su aplicación, la guardada.
+        assert_eq!(target(open.id, "otro título", &open.app.to_uppercase()), Some((Target::Window(open.id), true)));
+        // Cerrada y sin su aplicación abierta: todavía nada.
+        assert_eq!(target(0, "título que no existe", "aplicacion-que-no-existe"), None);
+        assert_eq!(target(0, "", ""), None);
+    }
 
     #[test]
     fn captured_audio_is_placed_ahead_of_its_late_delivery() {

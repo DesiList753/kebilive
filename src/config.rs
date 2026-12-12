@@ -916,6 +916,11 @@ pub enum SourceKind {
         /// amarillo de Windows 10 ni barra de título, hasta 30 veces por segundo.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         borderless: bool,
+        /// Ejecutable de la ventana, sin ruta ni extensión. Con él y el
+        /// título se vuelve a encontrar cuando la aplicación se cierra y se
+        /// abre de nuevo (el `window_id` sólo vale mientras la ventana vive).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        app: String,
     },
     Camera { device_id: String },
     Image { path: String },
@@ -2026,6 +2031,18 @@ impl Config {
             crop.right = finite_clamp(crop.right, 0.0, 0.0, 32768.0);
             crop.bottom = finite_clamp(crop.bottom, 0.0, 0.0, 32768.0);
         }
+        // Las ventanas añadidas antes de guardar su aplicación se llaman
+        // «aplicación — título»: se recupera de ahí para poder reencontrarlas.
+        for source in self.scenes.iter_mut().flat_map(|scene| &mut scene.sources) {
+            if let SourceKind::Window { title, app, .. } = &mut source.kind
+                && app.is_empty()
+                && let Some(named) = source.name.strip_suffix(title.as_str()).and_then(|rest| rest.strip_suffix(" — "))
+                && !named.is_empty()
+                && !title.is_empty()
+            {
+                *app = named.to_string();
+            }
+        }
         if self.scenes.is_empty() {
             self.scenes.push(Scene::new(tr("Escena", "Scene")));
         }
@@ -2645,14 +2662,47 @@ mod canvas_tests {
     fn window_sources_copy_their_image_only_when_asked() {
         use crate::engine::capture::CaptureKey;
         let kind: SourceKind = serde_json::from_str(r#"{"Window":{"window_id":7,"title":"Juego"}}"#).unwrap();
-        assert_eq!(kind, SourceKind::Window { window_id: 7, title: "Juego".into(), show_cursor: true, borderless: false });
+        assert_eq!(kind, SourceKind::Window { window_id: 7, title: "Juego".into(), show_cursor: true, borderless: false, app: String::new() });
         assert!(!serde_json::to_string(&kind).unwrap().contains("borderless"), "apagado no se guarda");
-        assert_eq!(CaptureKey::for_source(&kind), Some(CaptureKey::Window { id: 7, cursor: true, copy: false }));
+        assert_eq!(
+            CaptureKey::for_source(&kind),
+            Some(CaptureKey::Window { id: 7, cursor: true, copy: false, title: "Juego".into(), app: String::new() })
+        );
         // Sin borde: otra captura (la imagen se copia) y se conserva al guardar.
-        let kind = SourceKind::Window { window_id: 7, title: "Juego".into(), show_cursor: false, borderless: true };
+        let kind = SourceKind::Window { window_id: 7, title: "Juego".into(), show_cursor: false, borderless: true, app: "juego".into() };
         let saved = serde_json::to_string(&kind).unwrap();
         assert_eq!(serde_json::from_str::<SourceKind>(&saved).unwrap(), kind);
-        assert_eq!(CaptureKey::for_source(&kind), Some(CaptureKey::Window { id: 7, cursor: false, copy: true }));
+        assert_eq!(
+            CaptureKey::for_source(&kind),
+            Some(CaptureKey::Window { id: 7, cursor: false, copy: true, title: "Juego".into(), app: "juego".into() })
+        );
+    }
+
+    /// Una ventana guardada sin su aplicación la recupera de su nombre
+    /// («aplicación — título»), salvo que se haya renombrado.
+    #[test]
+    fn old_window_sources_learn_their_app_from_their_name() {
+        let window = |name: &str, title: &str, app: &str| {
+            let kind = SourceKind::Window { window_id: 1, title: title.into(), show_cursor: true, borderless: false, app: app.into() };
+            Source::new(name, kind, (1920, 1080))
+        };
+        let mut config = Config::default();
+        config.scenes[0].sources = vec![
+            window("LeagueClientUx — League of Legends", "League of Legends", ""),
+            window("Mi juego", "League of Legends", ""),
+            window("otro — League of Legends", "League of Legends", "LeagueClientUx"),
+            window(" — ", "", ""),
+        ];
+        config.normalize();
+        let apps: Vec<&str> = config.scenes[0]
+            .sources
+            .iter()
+            .map(|s| match &s.kind {
+                SourceKind::Window { app, .. } => app.as_str(),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(apps, ["LeagueClientUx", "", "LeagueClientUx", ""]);
     }
 
     #[test]

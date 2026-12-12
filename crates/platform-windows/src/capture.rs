@@ -136,6 +136,14 @@ fn describe(window: HWND) -> Option<Window> {
     }
 }
 
+/// El ejecutable (sin ruta ni extensión) de la ventana `id`, si existe.
+pub fn window_app(id: u32) -> Option<String> {
+    let mut process = 0u32;
+    // SAFETY: la consulta acepta cualquier `HWND` (devuelve 0 si ya no existe).
+    unsafe { GetWindowThreadProcessId(HWND(id as usize as *mut _), Some(&mut process)) };
+    (process != 0).then(|| process_name(process)).flatten()
+}
+
 fn process_name(process: u32) -> Option<String> {
     // SAFETY: el handle se cierra antes de salir y el búfer lleva su tamaño.
     let path = unsafe {

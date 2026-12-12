@@ -12,6 +12,7 @@ use crate::config::{
     SourceKind,
 };
 use anyhow::{Context, Result};
+use crate::engine::capture::best_window;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -419,25 +420,6 @@ fn obs_unquote(part: &str) -> String {
     part.replace("#3A", ":").replace("#22", "#")
 }
 
-/// Entre `windows` (título y aplicación de cada una), la que capturaba OBS:
-/// la de la aplicación `app` con ese título o, si no, otra de la misma. Sin
-/// aplicación guardada, sólo vale el título.
-fn best_window<'a>(windows: impl Iterator<Item = (&'a str, &'a str)>, title: &str, app: &str) -> Option<usize> {
-    let app = app.to_ascii_lowercase();
-    let app = app.strip_suffix(".exe").unwrap_or(&app);
-    let mut same_app = None;
-    for (index, (found_title, found_app)) in windows.enumerate() {
-        let from_app = !app.is_empty() && found_app.eq_ignore_ascii_case(app);
-        if found_title == title && (from_app || app.is_empty()) {
-            return Some(index);
-        }
-        if from_app && same_app.is_none() {
-            same_app = Some(index);
-        }
-    }
-    same_app
-}
-
 /// La cámara de KebiLive que es la misma que una de OBS para Windows. Los dos
 /// nombran al dispositivo con la misma ruta salvo por la categoría del final
 /// (`#{…}\global`); las cámaras virtuales no tienen ruta y van por su nombre.
@@ -832,7 +814,9 @@ impl Importer<'_> {
         let opacity = self.opacity(source);
         // OBS guarda el cursor como `capture_cursor` en la de juego y `cursor` en la de ventana.
         let show_cursor = s[if game { "capture_cursor" } else { "cursor" }].as_bool().unwrap_or(true);
-        Mapped::Visual { kind: SourceKind::Window { window_id, title, show_cursor, borderless: false }, native, crop_factor: (1.0, 1.0), opacity }
+        // Con su ejecutable: la fuente la encuentra cuando se abra, aunque ahora esté cerrada.
+        let app = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(&exe).to_string();
+        Mapped::Visual { kind: SourceKind::Window { window_id, title, show_cursor, borderless: false, app }, native, crop_factor: (1.0, 1.0), opacity }
     }
 
     fn map(&mut self, source: &Value) -> Mapped {
@@ -881,7 +865,7 @@ impl Importer<'_> {
                         let title = s["window_name"].as_str().unwrap_or("").to_string();
                         self.note(format!("«{name}»: captura de ventana importada; vuelve a elegir la ventana (los ids cambian al reiniciar las apps)"));
                         let opacity = self.opacity(source);
-                        visual(SourceKind::Window { window_id, title, show_cursor, borderless: false }, None, (1.0, 1.0), opacity)
+                        visual(SourceKind::Window { window_id, title, show_cursor, borderless: false, app: String::new() }, None, (1.0, 1.0), opacity)
                     }
                     _ => unsupported("captura de aplicación"),
                 }
@@ -1769,10 +1753,10 @@ mod tests {
         assert_eq!(sources[0].rect(), (0.0, 0.0, 1920.0, 1080.0));
 
         // Las ventanas, por ejecutable y título: la que está abierta ahora, con su tamaño.
-        assert_eq!(sources[1].kind, SourceKind::Window { window_id: 4242, title: "Partida guardada - Juego".into(), show_cursor: true, borderless: false });
+        assert_eq!(sources[1].kind, SourceKind::Window { window_id: 4242, title: "Partida guardada - Juego".into(), show_cursor: true, borderless: false, app: "Juego".into() });
         assert_eq!(sources[1].rect(), (0.0, 0.0, 1600.0, 900.0));
-        assert_eq!(sources[4].kind, SourceKind::Window { window_id: 4242, title: "Documento: notas".into(), show_cursor: true, borderless: false });
-        assert_eq!(sources[5].kind, SourceKind::Window { window_id: 0, title: "Otra".into(), show_cursor: true, borderless: false });
+        assert_eq!(sources[4].kind, SourceKind::Window { window_id: 4242, title: "Documento: notas".into(), show_cursor: true, borderless: false, app: "editor".into() });
+        assert_eq!(sources[5].kind, SourceKind::Window { window_id: 0, title: "Otra".into(), show_cursor: true, borderless: false, app: "cerrada".into() });
 
         // El avatar con transparencia y el complemento Spout2, como fuentes Spout2.
         assert_eq!(sources[2].kind, SourceKind::Spout(crate::config::SpoutSource::default()));
