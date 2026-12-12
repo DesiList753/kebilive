@@ -1021,6 +1021,25 @@ impl MainView {
     }
 
     /// Ajustes → General: buscar versiones nuevas de la app.
+    /// Pausa o reanuda la vista previa (el directo y la grabación no cambian).
+    pub fn set_preview_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        self.config.ui.preview_paused = paused;
+        self.dirty = true;
+        cx.notify();
+    }
+
+    pub fn set_preview_while_covered(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.ui.preview_while_covered = on;
+        self.dirty = true;
+        cx.notify();
+    }
+
+    pub fn set_close_quits_live(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.ui.close_quits_live = on;
+        self.dirty = true;
+        cx.notify();
+    }
+
     pub fn set_check_updates(&mut self, on: bool, cx: &mut Context<Self>) {
         self.config.check_updates = on;
         self.updater.update(cx, |u, cx| u.set_auto(on, cx));
@@ -1593,6 +1612,63 @@ pub fn on<E: 'static>(
 // Shell: raíz de la ventana
 // =====================================================================
 
+/// Identificador de la ventana para el sistema (su HWND). En las pruebas no
+/// hay una ventana real.
+fn system_window(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if cfg!(test) {
+        return None;
+    }
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+// Opciones del menú del icono junto al reloj.
+const TRAY_OPEN: u32 = 1;
+const TRAY_STOP_STREAM: u32 = 2;
+const TRAY_STOP_RECORD: u32 = 3;
+const TRAY_MIC: u32 = 4;
+const TRAY_QUIT: u32 = 5;
+/// La primera escena; las demás, a continuación.
+const TRAY_SCENE: u32 = 100;
+/// Escenas que caben en el menú del icono.
+const TRAY_SCENES: usize = 30;
+
+/// Lo que enseña el icono junto al reloj: si se está en directo y un menú con
+/// lo que se puede hacer sin abrir la ventana.
+pub(super) fn tray_state(m: &MainView) -> ::platform::tray::State {
+    use ::platform::tray::Item;
+    let (streaming, recording) = (m.engine.is_streaming(), m.engine.is_recording());
+    let tooltip = match (streaming, recording) {
+        (true, true) => tr("KebiLive · En directo y grabando", "KebiLive · Live and recording"),
+        (true, false) => tr("KebiLive · En directo", "KebiLive · Live"),
+        (false, true) => tr("KebiLive · Grabando", "KebiLive · Recording"),
+        (false, false) => "KebiLive",
+    };
+    let mut menu = vec![Item::action(TRAY_OPEN, tr("Abrir KebiLive", "Open KebiLive")), Item::Separator];
+    for (i, scene) in m.config.scenes.iter().enumerate().take(TRAY_SCENES) {
+        // En un menú de Windows «&» subraya la letra siguiente.
+        menu.push(Item::checked(TRAY_SCENE + i as u32, scene.name.replace('&', "&&"), scene.id == m.config.active_scene));
+    }
+    menu.push(Item::Separator);
+    if m.config.audio.mic_enabled {
+        menu.push(Item::checked(TRAY_MIC, tr("Micrófono silenciado", "Microphone muted"), m.config.audio.mic_muted));
+    }
+    if streaming {
+        menu.push(Item::action(TRAY_STOP_STREAM, tr("Detener la retransmisión", "Stop the stream")));
+    }
+    if recording {
+        menu.push(Item::action(TRAY_STOP_RECORD, tr("Detener la grabación", "Stop the recording")));
+    }
+    if m.config.audio.mic_enabled || streaming || recording {
+        menu.push(Item::Separator);
+    }
+    menu.push(Item::action(TRAY_QUIT, tr("Salir", "Quit")));
+    ::platform::tray::State { tooltip: tooltip.into(), live: streaming || recording, menu }
+}
+
 #[derive(PartialEq, Eq)]
 enum CloseState {
     Open,
@@ -1614,6 +1690,14 @@ pub struct Shell {
     /// Panel de chat a la derecha del preview (alguna cuenta conectada y panel no oculto).
     show_chat: bool,
     focus: FocusHandle,
+    /// La ventana para el sistema, con la que se oculta y se vuelve a mostrar.
+    system_window: Option<isize>,
+    /// El icono junto al reloj.
+    tray: Option<::platform::tray::Tray>,
+    /// El icono marcaba «en directo» la última vez que se puso al día.
+    tray_live: bool,
+    /// Ya se avisó de que la ventana se oculta en vez de cerrarse.
+    told_hidden: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -1736,6 +1820,7 @@ impl Shell {
         let show_chat = chat_panel_visible(&main, cx);
         let _subs = vec![
             cx.observe(&main, |this: &mut Self, main, cx| {
+                this.sync_tray(cx);
                 let show = chat_panel_visible(&main, cx);
                 if show != this.show_chat {
                     this.show_chat = show;
@@ -1749,6 +1834,8 @@ impl Shell {
             if !window.is_window_active() {
                 this.dock.update(cx, |dock, cx| dock.set_scene_hints(false, cx));
             }
+            // La vista previa mira si la ventana quedó delante o tapada.
+            this.preview.update(cx, |_, cx| cx.notify());
         })
         .detach();
 
@@ -1764,7 +1851,7 @@ impl Shell {
             cx.defer(move |cx| {
                 handle
                     .update(cx, |_, window, cx| {
-                        shell.update(cx, |s, cx| s.request_close(window, cx)).ok();
+                        shell.update(cx, |s, cx| s.request_quit(window, cx)).ok();
                     })
                     .ok();
             });
@@ -1798,15 +1885,108 @@ impl Shell {
             .detach();
         }
 
-        Self {
+        let system_window = system_window(window);
+        // El icono junto al reloj; lo que se pide desde él llega por un canal.
+        let tray = system_window.and_then(|_| {
+            let (tx, rx) = async_channel::unbounded();
+            let tray = ::platform::tray::Tray::start(Default::default(), move |event| {
+                let _ = tx.try_send(event);
+            })?;
+            cx.spawn_in(window, async move |shell, cx| {
+                while let Ok(event) = rx.recv().await {
+                    if shell.update_in(cx, |shell, window, cx| shell.tray_event(event, window, cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            Some(tray)
+        });
+        let mut shell = Self {
             close_state: CloseState::Open, main, top, preview, dock, status, meters, meter_slots,
-            chat_panel, show_chat, focus, _subs,
-        }
+            chat_panel, show_chat, focus, system_window, tray, tray_live: false, told_hidden: false, _subs,
+        };
+        shell.sync_tray(cx);
+        shell
     }
 }
 
 impl Shell {
+    /// Pone al día el icono junto al reloj (no hace nada si ya lo estaba).
+    fn sync_tray(&mut self, cx: &mut Context<Self>) {
+        let Some(tray) = &self.tray else { return };
+        let state = tray_state(self.main.read(cx));
+        let live = state.live;
+        tray.set(state);
+        // Con la ventana oculta nadie ve que el directo se cortó o terminó.
+        if self.tray_live && !live && self.system_window.is_some_and(::platform::window::is_hidden) {
+            tray.notify(
+                "KebiLive",
+                tr("La retransmisión o la grabación terminó.", "The stream or the recording ended."),
+            );
+        }
+        self.tray_live = live;
+    }
+
+    /// Lo que se pide desde el icono junto al reloj.
+    fn tray_event(&mut self, event: ::platform::tray::Event, window: &mut Window, cx: &mut Context<Self>) {
+        use ::platform::tray::Event;
+        match event {
+            Event::Open | Event::Chosen(TRAY_OPEN) => self.show_window(),
+            Event::Chosen(TRAY_QUIT) => {
+                // La pregunta de «detener y salir» necesita la ventana a la vista.
+                self.show_window();
+                self.request_quit(window, cx);
+            }
+            Event::Chosen(id) => self.main.update(cx, |m, cx| match id {
+                TRAY_STOP_STREAM if m.engine.is_streaming() => m.toggle_stream(window, cx),
+                TRAY_STOP_RECORD if m.engine.is_recording() => m.toggle_record(window, cx),
+                TRAY_MIC => {
+                    m.config.audio.mic_muted = !m.config.audio.mic_muted;
+                    m.audio_changed(cx);
+                }
+                id if id >= TRAY_SCENE => m.select_scene_index((id - TRAY_SCENE) as usize, cx),
+                _ => {}
+            }),
+        }
+    }
+
+    fn show_window(&self) {
+        if let Some(id) = self.system_window {
+            ::platform::window::show(id);
+        }
+    }
+
+    /// La X de la ventana. Con un directo o una grabación en marcha la oculta
+    /// (sigue el icono junto al reloj) en vez de cortar; si no, sale.
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_state != CloseState::Open {
+            return;
+        }
+        let m = self.main.read(cx);
+        let (streaming, recording) = (m.engine.is_streaming(), m.engine.is_recording());
+        let keep = (streaming || recording) && !m.config.ui.close_quits_live;
+        if keep && let (Some(tray), Some(id)) = (&self.tray, self.system_window) {
+            ::platform::window::hide(id);
+            if !self.told_hidden {
+                self.told_hidden = true;
+                let title = if streaming {
+                    tr("KebiLive sigue en directo", "KebiLive is still live")
+                } else {
+                    tr("KebiLive sigue grabando", "KebiLive is still recording")
+                };
+                tray.notify(title, tr(
+                    "La ventana se ocultó. Ábrela con un clic en el icono junto al reloj; con el botón derecho puedes detener o salir.",
+                    "The window is hidden. Click the icon next to the clock to open it; right-click it to stop or quit.",
+                ));
+            }
+            return;
+        }
+        self.request_quit(window, cx);
+    }
+
+    /// Salir de la app: con un directo o una grabación en marcha, pregunta antes.
+    fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.close_state != CloseState::Open {
             return;
         }
@@ -1855,6 +2035,8 @@ impl Shell {
     fn shutdown(&mut self, cx: &mut Context<Self>) -> Engine {
         if self.close_state != CloseState::Stopping {
             self.close_state = CloseState::Stopping;
+            // El icono junto al reloj se quita ya: la app está saliendo.
+            self.tray = None;
             // Los tokens renovados en segundo plano, antes del último guardado.
             let (twitch, youtube, kick) = self.main.read_with(cx, |m, _| (m.twitch.clone(), m.youtube.clone(), m.kick.clone()));
             twitch.update(cx, |t, cx| t.sync_tokens(cx));
@@ -2317,10 +2499,27 @@ struct PreviewView {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Último frame de cada lienzo ya convertido en imagen para pintarlo.
     images: Vec<(Canvas, crate::engine::sys::PixelBuffer, std::sync::Arc<RenderImage>)>,
+    /// Otra ventana tapa la de la app entera (según la última comprobación).
+    covered: bool,
+    cover_checked: Instant,
+    /// La ventana tenía el foco la última vez que se pintó.
+    was_active: bool,
     #[cfg(test)]
     renders: usize,
     _subs: [Subscription; 2],
 }
+
+/// Por qué no se dibuja la vista previa.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreviewPause {
+    /// Lo pidió quien usa la app.
+    Asked,
+    /// Otra ventana tapa la de la app entera: no la ve nadie.
+    Covered,
+}
+
+/// Cada cuánto se mira si otra ventana tapa la de la app.
+const COVER_CHECK: Duration = Duration::from_millis(500);
 
 /// Alto reservado sobre cada lienzo para su nombre cuando se ven los dos.
 const CANVAS_LABEL: f32 = 22.;
@@ -2445,10 +2644,34 @@ impl PreviewView {
             engine,
             bounds: Rc::new(Cell::new(None)),
             images: Vec::new(),
+            covered: false,
+            cover_checked: Instant::now(),
+            was_active: true,
             #[cfg(test)]
             renders: 0,
             _subs,
         }
+    }
+
+    /// ¿Está en pausa la vista previa? Lo está si se pidió, o mientras otra
+    /// ventana (un juego a pantalla completa) tapa la de la app entera. En
+    /// pausa el motor no la compone ni la baja de la tarjeta gráfica.
+    fn pause(&mut self, window: &Window, cx: &App) -> Option<PreviewPause> {
+        let ui = &self.main.read(cx).config.ui;
+        if ui.preview_paused {
+            return Some(PreviewPause::Asked);
+        }
+        if ui.preview_while_covered {
+            return None;
+        }
+        // Al ganar o perder el foco se mira ya: es cuando pasa a estar delante o detrás.
+        let active = window.is_window_active();
+        if active != self.was_active || self.cover_checked.elapsed() >= COVER_CHECK {
+            self.was_active = active;
+            self.cover_checked = Instant::now();
+            self.covered = system_window(window).is_some_and(::platform::window::is_covered);
+        }
+        self.covered.then_some(PreviewPause::Covered)
     }
 
     /// Los frames del preview como imágenes de GPUI. GPUI no pinta texturas
@@ -2609,10 +2832,15 @@ impl Render for PreviewView {
                 eprintln!("[ui] preview render {n}");
             }
         }
+        let pause = self.pause(window, cx);
         let frames = {
             let shown = self.main.read(cx).shown_canvas_sizes();
-            let frames: ArrayVec<(Canvas, crate::engine::sys::PixelBuffer), 2> =
-                shown.iter().filter_map(|(c, _)| Some((*c, self.engine.preview_frame(*c)?))).collect();
+            // En pausa no se pinta ninguno (y se sueltan los que había).
+            let frames: ArrayVec<(Canvas, crate::engine::sys::PixelBuffer), 2> = shown
+                .iter()
+                .filter(|_| pause.is_none())
+                .filter_map(|(c, _)| Some((*c, self.engine.preview_frame(*c)?)))
+                .collect();
             self.frame_images(&frames, window)
         };
         let m = self.main.read(cx);
@@ -2624,7 +2852,14 @@ impl Render for PreviewView {
             ((layout.x, layout.y, layout.w, layout.h), layout.crop, source.locked)
         });
         let empty = m.config.active_scene().sources.is_empty();
-        self.engine.preview_seen();
+        // El motor sólo compone la vista previa mientras se le dice que se ve.
+        // Tapada entera, tampoco hace falta mover los vúmetros a su ritmo.
+        match pause {
+            None => self.engine.preview_seen(),
+            Some(PreviewPause::Asked) => self.engine.ui_seen(),
+            Some(PreviewPause::Covered) => {}
+        }
+        let main = self.main.clone();
         let hide_chat = self.hide_chat_buttons(cx);
         let twitch_marks = self.twitch_marks(cx);
         let muted = cx.theme().muted_foreground;
@@ -2635,6 +2870,7 @@ impl Render for PreviewView {
         let accent = palette::accent();
         div()
             .id("stage")
+            .relative()
             .flex_1()
             .min_h(px(PREVIEW_MIN_HEIGHT))
             .w_full()
@@ -2704,7 +2940,50 @@ impl Render for PreviewView {
                         .absolute()
                         .size_full()
                     })
-                    .when(empty, |el| {
+                    .when_some(pause, |el, pause| {
+                        let main = main.clone();
+                        el.child(
+                            v_flex()
+                                .debug_selector(|| "preview-paused".into())
+                                .absolute()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .gap_1()
+                                .text_color(muted)
+                                .child(Icon::new(IconName::EyeOff).with_size(px(28.)))
+                                .child(div().text_sm().child(tr("Vista previa en pausa", "Preview paused")))
+                                .child(div().text_xs().child(match pause {
+                                    PreviewPause::Asked => tr(
+                                        "El directo y la grabación siguen igual.",
+                                        "The stream and the recording carry on.",
+                                    ),
+                                    PreviewPause::Covered => tr(
+                                        "Otra ventana tapa KebiLive. Vuelve sola en cuanto se ve.",
+                                        "Another window covers KebiLive. It comes back as soon as it shows.",
+                                    ),
+                                }))
+                                .when(pause == PreviewPause::Asked, |el| {
+                                    el.child(
+                                        div()
+                                            .debug_selector(|| "preview-resume".into())
+                                            .mt_2()
+                                            .occlude()
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .child(
+                                                Button::new("preview-resume")
+                                                    .small()
+                                                    .outline()
+                                                    .label(tr("Reanudar", "Resume"))
+                                                    .on_click(on(&main, |m, _: &ClickEvent, _, cx| {
+                                                        m.set_preview_paused(false, cx)
+                                                    })),
+                                            ),
+                                    )
+                                }),
+                        )
+                    })
+                    .when(empty && pause.is_none(), |el| {
                         el.child(
                             v_flex()
                                 .absolute()
@@ -2773,6 +3052,33 @@ impl Render for PreviewView {
                     )
                     .children(twitch_marks)
                     .children(hide_chat),
+            )
+            // En el margen, arriba a la derecha: pausar o reanudar la vista previa.
+            .child(
+                div()
+                    .debug_selector(|| "preview-pause".into())
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        Button::new("preview-pause")
+                            .ghost()
+                            .xsmall()
+                            .icon(if pause == Some(PreviewPause::Asked) { IconName::EyeOff } else { IconName::Eye })
+                            .tooltip(if pause == Some(PreviewPause::Asked) {
+                                tr("Reanudar la vista previa", "Resume the preview")
+                            } else {
+                                tr(
+                                    "Pausar la vista previa (el directo no cambia)",
+                                    "Pause the preview (the stream does not change)",
+                                )
+                            })
+                            .on_click(on(&main, |m, _: &ClickEvent, _, cx| {
+                                m.set_preview_paused(!m.config.ui.preview_paused, cx)
+                            })),
+                    ),
             )
     }
 }

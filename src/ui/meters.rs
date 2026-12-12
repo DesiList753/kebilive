@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 pub const FLOOR_DB: f32 = -60.;
 /// Cada cuánto se leen los picos (~60 Hz).
 const INTERVAL: Duration = Duration::from_millis(16);
-/// Con la ventana oculta (el preview no se pinta) basta con leerlos de vez en
+/// Con la ventana oculta o tapada (no se pinta) basta con leerlos de vez en
 /// cuando: los picos se acumulan entre lecturas y no se pierde ninguno.
 const HIDDEN_INTERVAL: Duration = Duration::from_millis(250);
 /// Velocidad de caída del pico retenido.
@@ -145,7 +145,7 @@ impl Meters {
         let visible = engine.clone();
         cx.spawn(async move |this, cx| {
             loop {
-                let interval = if visible.preview_visible() { INTERVAL } else { HIDDEN_INTERVAL };
+                let interval = if visible.ui_visible() { INTERVAL } else { HIDDEN_INTERVAL };
                 let Ok(due) = this.read_with(cx, |this, _| this.due(interval, Instant::now())) else { break };
                 let wait = due.saturating_duration_since(Instant::now());
                 if !wait.is_zero() {

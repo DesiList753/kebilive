@@ -363,6 +363,8 @@ struct Inner {
     /// Última vez (ns) que la UI pintó el preview; si deja de pintarse (ventana
     /// oculta, pantalla bloqueada) el motor deja de renderizarlo.
     preview_seen_ns: AtomicU64,
+    /// Última vez (ns) que la UI pintó la ventana, con o sin preview.
+    ui_seen_ns: AtomicU64,
     preview_tx: async_channel::Sender<()>,
     native_sizes: Mutex<HashMap<u64, (f32, f32)>>,
     /// Dónde está el mensaje del chat en cada lienzo (ver `Compositor::chat_rect`).
@@ -584,6 +586,7 @@ impl Engine {
             twitch_alert: Mutex::new(None),
             chat_messages: Mutex::default(),
             preview_seen_ns: AtomicU64::new(super::sys::now_ns()),
+            ui_seen_ns: AtomicU64::new(super::sys::now_ns()),
             preview_tx,
             native_sizes: Mutex::new(HashMap::new()),
             chat_rects: Mutex::default(),
@@ -938,11 +941,23 @@ impl Engine {
     /// La UI lo llama cada vez que dibuja el preview.
     pub fn preview_seen(&self) {
         self.inner.preview_seen_ns.store(super::sys::now_ns(), Ordering::Relaxed);
+        self.ui_seen();
     }
 
-    /// ¿Se está pintando el preview (ventana visible)?
-    pub fn preview_visible(&self) -> bool {
-        super::sys::now_ns().saturating_sub(self.inner.preview_seen_ns.load(Ordering::Relaxed)) < PREVIEW_STALE_NS
+    /// La UI lo llama cada vez que pinta la ventana, aunque el preview esté en pausa.
+    pub fn ui_seen(&self) {
+        self.inner.ui_seen_ns.store(super::sys::now_ns(), Ordering::Relaxed);
+    }
+
+    /// ¿Se está pintando la ventana (ni oculta, ni minimizada, ni tapada)?
+    pub fn ui_visible(&self) -> bool {
+        super::sys::now_ns().saturating_sub(self.inner.ui_seen_ns.load(Ordering::Relaxed)) < PREVIEW_STALE_NS
+    }
+
+    /// Cuándo (ns) pidió la UI el preview por última vez.
+    #[cfg(test)]
+    pub fn preview_seen_at(&self) -> u64 {
+        self.inner.preview_seen_ns.load(Ordering::Relaxed)
     }
 
     /// Dónde está el mensaje del chat en un lienzo (x, y, ancho, alto), si se ve.

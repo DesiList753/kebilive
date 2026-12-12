@@ -28,5 +28,7 @@ pub mod process;
 pub mod segment;
 pub mod spout;
 pub mod text;
+pub mod tray;
 pub mod web;
+pub mod window;
 mod window_copy;

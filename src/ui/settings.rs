@@ -1659,6 +1659,7 @@ impl SettingsView {
         let language = m.config.ui.language;
         let languages = crate::i18n::Language::ALL.iter().map(|l| (l.label().to_string(), *l)).collect();
         let check_updates = m.config.check_updates;
+        let ui = m.config.ui.clone();
         v_flex()
             .gap_6()
             .child(group(
@@ -1689,6 +1690,45 @@ impl SettingsView {
                             .outline()
                             .label(tr("Buscar ahora", "Check now"))
                             .on_click(on(main, |m, _: &ClickEvent, _, cx| m.updater.update(cx, |u, cx| u.check(true, cx)))),
+                        cx,
+                    ),
+                ],
+                cx,
+            ))
+            .child(group(
+                tr("En segundo plano", "In the background"),
+                [
+                    row(
+                        tr("Seguir en directo al cerrar la ventana", "Stay live when the window closes"),
+                        Some(tr(
+                            "Con un directo o una grabación en marcha, la X oculta KebiLive y queda su icono junto al reloj: un clic la abre y el botón derecho deja cambiar de escena, detener o salir. Sin directo, la X cierra la app.",
+                            "With a stream or a recording running, the X hides KebiLive and leaves its icon next to the clock: a click opens it and a right-click lets you switch scenes, stop or quit. With no stream, the X closes the app.",
+                        )),
+                        Switch::new("close-to-tray")
+                            .checked(!ui.close_quits_live)
+                            .on_change(on(main, |m, on: &bool, _, cx| m.set_close_quits_live(!*on, cx))),
+                        cx,
+                    ),
+                    row(
+                        tr("Pausar la vista previa si no se ve", "Pause the preview when it can't be seen"),
+                        Some(tr(
+                            "Mientras otra ventana tapa KebiLive entera (un juego a pantalla completa), la vista previa deja de dibujarse y la tarjeta gráfica queda para el juego y el directo. Vuelve sola.",
+                            "While another window covers KebiLive completely (a full screen game), the preview stops drawing and the graphics card is left for the game and the stream. It comes back by itself.",
+                        )),
+                        Switch::new("pause-covered-preview")
+                            .checked(!ui.preview_while_covered)
+                            .on_change(on(main, |m, on: &bool, _, cx| m.set_preview_while_covered(!*on, cx))),
+                        cx,
+                    ),
+                    row(
+                        tr("Vista previa en pausa", "Preview paused"),
+                        Some(tr(
+                            "No dibuja la vista previa hasta que la reanudes (también con el botón del ojo, arriba a la derecha de la vista previa). El directo y la grabación siguen igual.",
+                            "Doesn't draw the preview until you resume it (also with the eye button at the top right of the preview). The stream and the recording carry on.",
+                        )),
+                        Switch::new("preview-paused")
+                            .checked(ui.preview_paused)
+                            .on_change(on(main, |m, on: &bool, _, cx| m.set_preview_paused(*on, cx))),
                         cx,
                     ),
                 ],

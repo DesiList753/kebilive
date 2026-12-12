@@ -1895,6 +1895,16 @@ pub struct UiSettings {
     /// Moderadores de confianza: si mencionan al canal (@tu_cuenta), su mensaje se
     /// destaca y queda fijado sobre el chat.
     pub alert_moderators: Vec<String>,
+    /// Vista previa en pausa: no se dibuja (ahorra tarjeta gráfica). El directo
+    /// y la grabación siguen igual.
+    pub preview_paused: bool,
+    /// Seguir dibujando la vista previa aunque otra ventana tape la de KebiLive
+    /// entera. Sin marcar (lo normal), se pausa sola mientras no se ve.
+    pub preview_while_covered: bool,
+    /// Cerrar la ventana durante un directo o una grabación pregunta y sale, como
+    /// siempre. Sin marcar (lo normal), la ventana se oculta y queda el icono
+    /// junto al reloj.
+    pub close_quits_live: bool,
 }
 
 impl Default for Config {

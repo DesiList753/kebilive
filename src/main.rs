@@ -29,6 +29,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--import-obs" || a == "--selftest") {
         platform::process::attach_parent_console();
+    } else if std::env::var_os("KEBILIVE_CONFIG_DIR").is_none() && platform::tray::show_running() {
+        // Ya estaba abierta (quizá oculta junto al reloj, en directo): se enseña
+        // su ventana en vez de abrir otra copia con la misma configuración.
+        return;
     }
     logging::init();
     log::info!(

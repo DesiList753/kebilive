@@ -354,6 +354,82 @@ fn mixer_has_channels_for_web_pages_and_apps(cx: &mut TestAppContext) {
     main.update(cx, |m, _| m.engine.shutdown());
 }
 
+/// El botón del ojo pausa la vista previa: la ventana se sigue pintando, pero
+/// deja de pedirle la imagen al motor (que así no la compone) y lo dice en
+/// pantalla. «Reanudar» la devuelve, y la pausa se guarda con el perfil.
+#[gpui_kit::test]
+#[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
+fn the_preview_can_be_paused_and_resumed(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, test_config());
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let engine = main.read_with(cx, |m, _| m.engine.clone());
+    let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    assert!(vcx.debug_bounds("preview-paused").is_none());
+
+    let button = vcx.debug_bounds("preview-pause").expect("el botón del ojo");
+    vcx.simulate_click(button.center(), gpui_kit::Modifiers::none());
+    vcx.update(|window, cx| frame(window, cx));
+    assert!(main.read_with(&vcx, |m, _| m.config.ui.preview_paused && m.selected.is_none()));
+    assert!(vcx.debug_bounds("preview-paused").is_some(), "lo dice en el sitio de la imagen");
+    let asked = engine.preview_seen_at();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    vcx.update(|window, cx| frame(window, cx));
+    assert_eq!(engine.preview_seen_at(), asked, "en pausa no se le pide la imagen al motor");
+    assert!(engine.ui_visible(), "la ventana sí se pinta: los vúmetros siguen a su ritmo");
+    let saved: Config = serde_json::from_str(&serde_json::to_string(&main.read_with(&vcx, |m, _| m.config.clone())).unwrap()).unwrap();
+    assert!(saved.ui.preview_paused);
+
+    let resume = vcx.debug_bounds("preview-resume").expect("el botón de reanudar");
+    vcx.simulate_click(resume.center(), gpui_kit::Modifiers::none());
+    vcx.update(|window, cx| frame(window, cx));
+    assert!(!main.read_with(&vcx, |m, _| m.config.ui.preview_paused));
+    assert!(vcx.debug_bounds("preview-paused").is_none());
+    assert!(engine.preview_seen_at() > asked, "al reanudar se vuelve a pedir");
+    main.update(&mut vcx, |m, _| m.engine.shutdown());
+}
+
+/// El menú del icono junto al reloj: abrir, las escenas (marcada la activa),
+/// el micrófono y salir; detener sólo aparece con algo en marcha.
+#[gpui_kit::test]
+fn the_tray_menu_follows_the_app(cx: &mut TestAppContext) {
+    use ::platform::tray::Item;
+    let mut config = test_config();
+    config.scenes[0].name = "Juego & chat".into();
+    config.scenes.push(crate::config::Scene::new("Pausa"));
+    config.audio.mic_enabled = true;
+    config.audio.mic_muted = true;
+    let (_handle, shell) = open_shell(cx, config);
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let state = main.read_with(cx, |m, _| super::main_view::tray_state(m));
+    assert_eq!(state.tooltip, "KebiLive");
+    assert!(!state.live);
+    let labels: Vec<(u32, &str, bool)> = state
+        .menu
+        .iter()
+        .filter_map(|item| match item {
+            Item::Action { id, label, checked } => Some((*id, label.as_str(), *checked)),
+            Item::Separator => None,
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            (1, "Abrir KebiLive", false),
+            (100, "Juego && chat", true),
+            (101, "Pausa", false),
+            (4, "Micrófono silenciado", true),
+            (5, "Salir", false),
+        ]
+    );
+    assert_eq!(state.menu.iter().filter(|item| **item == Item::Separator).count(), 3);
+    // Sin micrófono, sin su opción ni su separador.
+    main.update(cx, |m, _| m.config.audio.mic_enabled = false);
+    let state = main.read_with(cx, |m, _| super::main_view::tray_state(m));
+    assert_eq!(state.menu.len(), 6);
+    assert_eq!(state.menu.last(), Some(&Item::action(5, "Salir")));
+    main.update(cx, |m, _| m.engine.shutdown());
+}
+
 /// El nivel de los vúmetros se pinta encima de sus pistas: el panel anota dónde
 /// quedan (micro, sistema y máster; L y R) y siguen ahí aunque el panel se
 /// reutilice de la caché.

@@ -94,6 +94,16 @@ When more than one platform is connected, the **Stream info** tab shows a button
 - On laptops and PCs with two graphics cards, **Settings → Video → Graphics card** picks the one that composites and captures (it applies when you reopen KebiLive). Encoding stays on the same card when it can.
 - If the graphics card restarts (its driver fails, Windows resets it or it gets updated), KebiLive opens everything again on it by itself: the image freezes for a moment and the stream and the recording carry on. With Twitch Enhanced Broadcasting, Twitch reconnects. A notice tells you it happened; if it happens often, update the driver or try the other card.
 
+## In the background
+
+KebiLive does not need its window to keep streaming.
+
+- **The icon next to the clock** shows a red dot while you stream or record. Click it to open the window. Right-click it to switch scenes, mute the microphone, stop the stream or the recording, or quit.
+- **Closing the window while you are live** (or recording) hides it instead of stopping: the stream carries on and the icon stays. To quit, right-click the icon → **Quit**, or press `Ctrl+Q`; KebiLive asks before stopping the stream. With nothing running, the X closes the app as usual. **Settings → General → In the background** turns this off.
+- Opening KebiLive again while it is hidden shows the window you already have instead of starting a second copy.
+- **The preview pauses by itself when you can't see it**: with the window hidden, minimized or completely covered by another one (a full screen game), KebiLive stops drawing the preview and the graphics card is left for the game and the stream. It comes back as soon as the window shows. The setting is in the same place.
+- **Pause the preview yourself** with the eye button at the top right of the preview, for when the window stays visible on another monitor and you don't need to look at it. The stream and the recording do not change.
+
 ## Importing from OBS
 
 With KebiLive closed, from PowerShell in the folder where KebiLive is (`%LOCALAPPDATA%\Programs\KebiLive` if you used the installer, or wherever you unzipped it). `| Out-Host` makes PowerShell wait until it finishes:
