@@ -2509,7 +2509,11 @@ fn after_a_gpu_reset_recording_continues_with_a_new_encoder() {
         .iter().any(|(e, _, _)| Arc::ptr_eq(e, &after)), "el compositor le manda los frames");
     drop(before);
     requester(None, KeyframeNeed::Now);
-    std::thread::sleep(Duration::from_millis(400));
+    // Sin tarjeta gráfica (el CI) el codificador nuevo tarda en dar su primer frame.
+    let until = Instant::now() + Duration::from_secs(10);
+    while after.frames_encoded() == 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert!(after.frames_encoded() > 0, "codifica");
     engine.stop_record();
     engine.wait_for_outputs();
