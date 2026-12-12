@@ -1781,6 +1781,11 @@ pub struct Config {
     /// Atajos de teclado asignados en Ajustes → General. Funcionan con otra
     /// app o un juego delante.
     pub hotkeys: Vec<KeyBinding>,
+    /// Escenas automáticas (Ajustes → General): al abrirse o cerrarse un
+    /// programa se pasa a una escena.
+    pub auto_scenes: Vec<AutoScene>,
+    /// Las escenas automáticas sólo actúan durante un directo o una grabación.
+    pub auto_scenes_live_only: bool,
     /// Buscar versiones nuevas al abrir la app y cada pocas horas (Ajustes →
     /// General). Activado por defecto; sólo se instalan al pedirlo.
     pub check_updates: bool,
@@ -1817,6 +1822,26 @@ pub struct KeyBinding {
 impl KeyBinding {
     pub fn combo(&self) -> (u8, u32) {
         (self.mods, self.key)
+    }
+}
+
+/// Una escena automática: al abrirse o cerrarse un programa (la partida de un
+/// juego, por ejemplo) se pasa a una escena.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoScene {
+    /// Nombre del ejecutable, sin ruta ni extensión («League of Legends»).
+    pub app: String,
+    pub enabled: bool,
+    /// Escena a la que se pasa al abrirse el programa. `None`: no cambia.
+    pub on_open: Option<u64>,
+    /// Escena a la que se pasa al cerrarse.
+    pub on_close: Option<u64>,
+}
+
+impl AutoScene {
+    pub fn is(&self, app: &str) -> bool {
+        self.app.eq_ignore_ascii_case(app)
     }
 }
 
@@ -1961,6 +1986,8 @@ impl Default for Config {
             kick_client: KickClient::default(),
             mouse_buttons: Vec::new(),
             hotkeys: Vec::new(),
+            auto_scenes: Vec::new(),
+            auto_scenes_live_only: false,
             check_updates: true,
             // Un perfil nuevo no tiene novedades que contar.
             last_version: env!("CARGO_PKG_VERSION").into(),

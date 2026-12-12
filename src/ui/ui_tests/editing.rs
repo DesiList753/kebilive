@@ -417,3 +417,78 @@ fn keyboard_shortcuts_are_learned_and_run_their_action(cx: &mut TestAppContext) 
         m.engine.shutdown();
     });
 }
+
+#[gpui_kit::test]
+fn scenes_follow_a_program_opening_and_closing(cx: &mut TestAppContext) {
+    let (handle, main) = open(cx);
+    let names = |list: &[&str]| -> Vec<String> { list.iter().map(|name| name.to_string()).collect() };
+    main.update(cx, |m, cx| {
+        let lobby = m.config.active_scene;
+        m.add_scene(cx);
+        let game = m.config.active_scene;
+        m.run_mouse_action(MouseAction::Scene(lobby), cx);
+
+        m.add_auto_scene("League of Legends", cx);
+        m.add_auto_scene("league of legends", cx);
+        assert_eq!(m.config.auto_scenes.len(), 1, "el mismo programa no se añade dos veces");
+        m.edit_auto_scene("League of Legends", cx, |rule| (rule.on_open, rule.on_close) = (Some(game), Some(lobby)));
+        let asked = names(&["league of legends"]);
+        let (open, closed) = (asked.clone(), Vec::new());
+
+        // La primera vez sólo se anota: una partida que ya estaba abierta no «se abre».
+        m.programs_seen(asked.clone(), open.clone(), cx);
+        assert_eq!(m.config.active_scene, lobby);
+        // Al cerrarse y al abrirse, cada una a su escena; sin cambios, nada.
+        m.programs_seen(asked.clone(), closed.clone(), cx);
+        assert_eq!(m.config.active_scene, lobby);
+        m.programs_seen(asked.clone(), open.clone(), cx);
+        assert_eq!(m.config.active_scene, game);
+        m.run_mouse_action(MouseAction::Scene(lobby), cx);
+        m.programs_seen(asked.clone(), open.clone(), cx);
+        assert_eq!(m.config.active_scene, lobby, "sigue abierta: no vuelve a cambiar");
+        m.run_mouse_action(MouseAction::Scene(game), cx);
+        m.programs_seen(asked.clone(), closed.clone(), cx);
+        assert_eq!(m.config.active_scene, lobby);
+
+        // Apagada, la regla no hace nada.
+        m.edit_auto_scene("League of Legends", cx, |rule| rule.enabled = false);
+        m.programs_seen(asked.clone(), open.clone(), cx);
+        assert_eq!(m.config.active_scene, lobby);
+        m.edit_auto_scene("League of Legends", cx, |rule| rule.enabled = true);
+        m.programs_seen(asked.clone(), closed.clone(), cx);
+
+        // «Sólo en directo o grabando»: sin directo, no cambia.
+        m.set_auto_scenes_live_only(true, cx);
+        m.programs_seen(asked.clone(), open.clone(), cx);
+        assert_eq!(m.config.active_scene, lobby);
+        m.set_auto_scenes_live_only(false, cx);
+        m.programs_seen(asked.clone(), closed.clone(), cx);
+
+        // Un programa recién añadido que ya estaba abierto tampoco «se abre».
+        m.add_auto_scene("Otro", cx);
+        m.edit_auto_scene("otro", cx, |rule| rule.on_open = Some(game));
+        let both = names(&["league of legends", "otro"]);
+        m.programs_seen(both.clone(), names(&["otro"]), cx);
+        assert_eq!(m.config.active_scene, lobby);
+        m.programs_seen(both.clone(), Vec::new(), cx);
+        m.programs_seen(both.clone(), names(&["otro"]), cx);
+        assert_eq!(m.config.active_scene, game);
+
+        // Una escena borrada no se puede poner: se queda donde está.
+        m.edit_auto_scene("Otro", cx, |rule| rule.on_close = Some(1));
+        m.programs_seen(both.clone(), Vec::new(), cx);
+        assert_eq!(m.config.active_scene, game);
+    });
+    // Ajustes → General enseña las reglas.
+    cx.update_window(handle, |_, window, cx| {
+        main.update(cx, |m, cx| settings::open_tab(m, 5, window, cx));
+        frame(window, cx);
+        assert!(window.has_active_dialog(cx));
+    })
+    .unwrap();
+    main.update(cx, |m, cx| {
+        m.remove_auto_scene("OTRO", cx);
+        assert_eq!(m.config.auto_scenes.len(), 1);
+        m.engine.shutdown();
+    });
+}

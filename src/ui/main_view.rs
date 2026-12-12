@@ -22,8 +22,8 @@ use super::{
 };
 use super::{Scene1, Scene2, Scene3, Scene4, Scene5, Scene6, Scene7, Scene8, Scene9};
 use crate::config::{
-    Canvas, Config, Countdown, CountdownState, CountdownStyle, Crop, Destination, KeyBinding, MouseAction, MouseBinding,
-    Platform,
+    AutoScene, Canvas, Config, Countdown, CountdownState, CountdownStyle, Crop, Destination, KeyBinding, MouseAction,
+    MouseBinding, Platform,
     Rect, Row, Scene, Source, Spot,
     FRAME_RATES, SourceKind, TRANSITION_DURATIONS, TransitionKind, now_ms,
 };
@@ -212,6 +212,10 @@ pub struct MainView {
     pub key_learning: bool,
     /// Atajos que Windows no ha dejado registrar: los tiene otra app.
     pub keys_rejected: Vec<(u8, u32)>,
+    /// Escenas automáticas: lo último que se vio de sus programas (ver `programs_seen`).
+    auto_seen: Option<(Vec<String>, Vec<String>)>,
+    /// Lo que se acaba de ver, que llega de segundo plano en el siguiente tick.
+    auto_probe: std::sync::Arc<parking_lot::Mutex<Option<(Vec<String>, Vec<String>)>>>,
     /// Escena en pantalla y la anterior, para «volver a la escena de antes».
     scene_now: u64,
     scene_before: Option<u64>,
@@ -349,6 +353,8 @@ impl MainView {
             mouse_learning: false,
             key_learning: false,
             keys_rejected: Vec::new(),
+            auto_seen: None,
+            auto_probe: Default::default(),
             scene_now: active_scene,
             scene_before: None,
             _subs: subs,
@@ -372,6 +378,15 @@ impl MainView {
         if let Some(apps) = self.app_probe.lock().take() {
             self.audio_apps = apps;
         }
+        let seen = self.auto_probe.lock().take();
+        if let Some((asked, open)) = seen {
+            self.programs_seen(asked, open, cx);
+        }
+        // Los programas con escena automática, para mirar si están abiertos.
+        let programs: Vec<String> = self.config.auto_scenes.iter().map(|rule| rule.app.to_lowercase()).collect();
+        if programs.is_empty() {
+            self.auto_seen = None;
+        }
         // La configuración puede haber cambiado entera (importar, restablecer).
         self.sync_app_sliders(cx);
         if !self.probing.swap(true, std::sync::atomic::Ordering::AcqRel) {
@@ -381,9 +396,15 @@ impl MainView {
             if apps.is_some() {
                 self.app_probe_at = Some(Instant::now());
             }
+            let auto = (!programs.is_empty()).then(|| self.auto_probe.clone());
             cx.background_spawn(async move {
                 if let Some(apps) = apps {
                     *apps.lock() = Some(crate::engine::process_audio::audio_apps());
+                }
+                if let Some(auto) = auto {
+                    let mut open: Vec<String> = ::platform::process::running().into_iter().map(|p| p.name.to_lowercase()).collect();
+                    open.retain(|name| programs.contains(name));
+                    *auto.lock() = Some((programs, open));
                 }
                 // Sigue al micro elegido cuando se enchufa y vuelve al predeterminado si se desenchufa.
                 engine.check_audio_devices();
@@ -1003,6 +1024,66 @@ impl MainView {
             // Necesitan la ventana: las hace `Shell::run_action`.
             MouseAction::ToggleStream | MouseAction::ToggleRecord | MouseAction::ToggleWindow => {}
         }
+    }
+
+    /// Lo que se acaba de ver de los programas con escena automática: por
+    /// cuáles se preguntó (`asked`) y cuáles están abiertos (`open`), en
+    /// minúsculas. Si uno se ha abierto o cerrado desde la vez anterior, pasa a
+    /// la escena de su regla.
+    pub fn programs_seen(&mut self, asked: Vec<String>, open: Vec<String>, cx: &mut Context<Self>) {
+        let before = self.auto_seen.replace((asked, open.clone()));
+        // La primera vez sólo se anota: un juego que ya estaba abierto no «se abre».
+        let Some((asked_before, open_before)) = before else { return };
+        if self.config.auto_scenes_live_only && !(self.engine.is_streaming() || self.engine.is_recording()) {
+            return;
+        }
+        let mut target = None;
+        for rule in self.config.auto_scenes.iter().filter(|rule| rule.enabled) {
+            let name = rule.app.to_lowercase();
+            // Por un programa recién añadido aún no se preguntaba: tampoco «se abre».
+            if !asked_before.contains(&name) {
+                continue;
+            }
+            let (scene, what) = match (open_before.contains(&name), open.contains(&name)) {
+                (false, true) => (rule.on_open, "se abrió"),
+                (true, false) => (rule.on_close, "se cerró"),
+                _ => continue,
+            };
+            if let Some(scene) = scene.filter(|id| self.config.scenes.iter().any(|s| s.id == *id)) {
+                log::info!("Escena automática: {what} «{}»", rule.app);
+                target = Some(scene);
+            }
+        }
+        if let Some(scene) = target {
+            self.select_scene(scene, cx);
+        }
+    }
+
+    /// Ajustes → General: una escena automática para el programa `app`.
+    pub fn add_auto_scene(&mut self, app: &str, cx: &mut Context<Self>) {
+        let app = app.trim();
+        if !app.is_empty() && !self.config.auto_scenes.iter().any(|rule| rule.is(app)) {
+            self.config.auto_scenes.push(AutoScene { app: app.to_string(), enabled: true, on_open: None, on_close: None });
+            self.settings_changed(cx);
+        }
+    }
+
+    /// Cambia algo de la escena automática de `app`.
+    pub fn edit_auto_scene(&mut self, app: &str, cx: &mut Context<Self>, edit: impl FnOnce(&mut AutoScene)) {
+        if let Some(rule) = self.config.auto_scenes.iter_mut().find(|rule| rule.is(app)) {
+            edit(rule);
+            self.settings_changed(cx);
+        }
+    }
+
+    pub fn remove_auto_scene(&mut self, app: &str, cx: &mut Context<Self>) {
+        self.config.auto_scenes.retain(|rule| !rule.is(app));
+        self.settings_changed(cx);
+    }
+
+    pub fn set_auto_scenes_live_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.auto_scenes_live_only = on;
+        self.settings_changed(cx);
     }
 
     /// Ajustes → General: la siguiente combinación de teclas que se pulse se asigna.

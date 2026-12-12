@@ -121,8 +121,8 @@ fn section_lead(ix: usize) -> &'static str {
         3 => tr("Micrófono y sonido del PC.", "Microphone and PC sound."),
         4 => tr("Dónde y con qué calidad se guardan las grabaciones.", "Where recordings go, and at what quality."),
         _ => tr(
-            "Idioma, actualizaciones, atajos de teclado y botones del ratón.",
-            "Language, updates, keyboard shortcuts and mouse buttons.",
+            "Idioma, actualizaciones, escenas automáticas, atajos de teclado y botones del ratón.",
+            "Language, updates, automatic scenes, keyboard shortcuts and mouse buttons.",
         ),
     }
 }
@@ -1662,6 +1662,7 @@ impl SettingsView {
                     .into_any_element(),
             );
         }
+        let auto_scenes = self.auto_scenes_group(cx);
         let keys = self.keys_group(cx);
         let missing_permission = (learning || !bindings.is_empty()) && !::platform::input::has_permission();
         let language = m.config.ui.language;
@@ -1772,6 +1773,7 @@ impl SettingsView {
                 ],
                 cx,
             ))
+            .child(auto_scenes)
             .child(keys)
             .child(
                 v_flex()
@@ -1826,7 +1828,153 @@ impl SettingsView {
     }
 }
 
+/// Programas que sólo existen durante la partida, para elegirlos sin tener
+/// una abierta: cómo se ofrecen y el nombre de su ejecutable.
+const MATCH_PROGRAMS: [(&str, &str); 2] =
+    [("League of Legends", "League of Legends"), ("VALORANT", "VALORANT-Win64-Shipping")];
+
 impl SettingsView {
+    /// Ajustes → General: escenas que se ponen solas al abrirse o cerrarse un programa.
+    fn auto_scenes_group(&self, cx: &App) -> Div {
+        let main = &self.main;
+        let m = main.read(cx);
+        let theme = cx.theme();
+        let scenes: Vec<(u64, String)> = m.config.scenes.iter().map(|s| (s.id, s.name.clone())).collect();
+        let small = |text: &'static str| div().text_xs().text_color(theme.muted_foreground).child(text);
+        let mut rows: Vec<AnyElement> = m
+            .config
+            .auto_scenes
+            .iter()
+            .enumerate()
+            .map(|(ix, rule)| {
+                let app = rule.app.clone();
+                let options = |current: Option<u64>| {
+                    let mut options: Vec<(String, (String, Option<u64>))> =
+                        vec![(tr("No cambiar", "Don't change").to_string(), (app.clone(), None))];
+                    options.extend(scenes.iter().map(|(id, name)| (name.clone(), (app.clone(), Some(*id)))));
+                    if !options.iter().any(|(_, (_, scene))| *scene == current) {
+                        options.push((tr("Escena borrada (no cambia)", "Deleted scene (no change)").into(), (app.clone(), current)));
+                    }
+                    options
+                };
+                let (toggle, remove) = (app.clone(), app.clone());
+                row_stacked(
+                    app.clone(),
+                    None,
+                    h_flex()
+                        .gap_2()
+                        .child(small(tr("Al abrirse", "When it opens")))
+                        .child(choice(
+                            ("auto-open", ix),
+                            main,
+                            options(rule.on_open),
+                            (app.clone(), rule.on_open),
+                            false,
+                            |m, (app, scene), cx| m.edit_auto_scene(&app, cx, |rule| rule.on_open = scene),
+                        ))
+                        .child(small(tr("Al cerrarse", "When it closes")).pl_2())
+                        .child(choice(
+                            ("auto-close", ix),
+                            main,
+                            options(rule.on_close),
+                            (app.clone(), rule.on_close),
+                            false,
+                            |m, (app, scene), cx| m.edit_auto_scene(&app, cx, |rule| rule.on_close = scene),
+                        ))
+                        .child(div().flex_1())
+                        .child(Switch::new(("auto-on", ix)).checked(rule.enabled).on_change(on(
+                            main,
+                            move |m, on: &bool, _, cx| {
+                                let on = *on;
+                                m.edit_auto_scene(&toggle, cx, |rule| rule.enabled = on)
+                            },
+                        )))
+                        .child(
+                            Button::new(("auto-remove", ix))
+                                .ghost()
+                                .small()
+                                .icon(IconName::Delete)
+                                .tooltip(tr("Quitar este programa", "Remove this program"))
+                                .on_click(on(main, move |m, _: &ClickEvent, _, cx| m.remove_auto_scene(&remove, cx))),
+                        ),
+                    cx,
+                )
+            })
+            .collect();
+        if rows.is_empty() {
+            rows.push(
+                div()
+                    .px_4()
+                    .py_3()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(tr("Todavía no hay programas.", "No programs yet."))
+                    .into_any_element(),
+            );
+        } else {
+            rows.push(row(
+                tr("Sólo en directo o grabando", "Only while streaming or recording"),
+                Some(tr(
+                    "Sin un directo ni una grabación en marcha, las escenas no cambian solas.",
+                    "With no stream and no recording running, scenes don't change by themselves.",
+                )),
+                Switch::new("auto-live-only")
+                    .checked(m.config.auto_scenes_live_only)
+                    .on_change(on(main, |m, on: &bool, _, cx| m.set_auto_scenes_live_only(*on, cx))),
+                cx,
+            ));
+        }
+        let weak = main.downgrade();
+        let add = Button::new("auto-scene-add")
+            .outline()
+            .small()
+            .icon(IconName::Plus)
+            .label(tr("Añadir programa", "Add program"))
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, cx| {
+                // Los programas abiertos se refrescan en segundo plano (ver `MainView::tick`).
+                let (open, added) = weak
+                    .read_with(cx, |m, _| {
+                        let mut open: Vec<String> =
+                            m.audio_apps.iter().flat_map(|app| std::iter::once(&app.app).chain(&app.also)).cloned().collect();
+                        open.retain(|name| !MATCH_PROGRAMS.iter().any(|(_, program)| program.eq_ignore_ascii_case(name)));
+                        open.sort_by_key(|name| name.to_lowercase());
+                        open.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+                        (open, m.config.auto_scenes.clone())
+                    })
+                    .unwrap_or_default();
+                let item = |label: String, program: String| {
+                    let weak = weak.clone();
+                    let checked = added.iter().any(|rule| rule.is(&program));
+                    PopupMenuItem::new(label).checked(checked).on_click(move |_, _, cx| {
+                        weak.update(cx, |m, cx| m.add_auto_scene(&program, cx)).ok();
+                    })
+                };
+                for (name, program) in MATCH_PROGRAMS {
+                    menu = menu.item(item(trf!("{name} (la partida)", "{name} (the match)"), program.to_string()));
+                }
+                if !open.is_empty() {
+                    menu = menu.separator();
+                }
+                for name in open {
+                    menu = menu.item(item(name.clone(), name));
+                }
+                menu
+            });
+        v_flex()
+            .gap_2()
+            .child(group_title(tr("Escenas automáticas", "Automatic scenes"), cx))
+            .child(card(rows, cx))
+            .child(footnote(
+                tr(
+                    "KebiLive cambia de escena cuando un programa se abre o se cierra. La partida de un juego suele ser un programa aparte de su cliente: se abre con la pantalla de carga y se cierra al terminar. Así pasas sola a la escena del juego y vuelves a la de espera.",
+                    "KebiLive switches scene when a program opens or closes. A game's match is usually a separate program from its client: it opens with the loading screen and closes when the match ends. That takes you to the game scene and back to the waiting one by itself.",
+                ),
+                cx,
+            ))
+            .child(h_flex().pt_1().child(add))
+    }
+
     /// Ajustes → General: los atajos de teclado que funcionan en todo el sistema.
     fn keys_group(&self, cx: &App) -> Div {
         let main = &self.main;
