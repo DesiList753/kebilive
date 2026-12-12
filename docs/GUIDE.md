@@ -98,7 +98,7 @@ When more than one platform is connected, the **Stream info** tab shows a button
 
 KebiLive does not need its window to keep streaming.
 
-- **The icon next to the clock** shows a red dot while you stream or record. Click it to open the window. Right-click it to switch scenes, mute the microphone, stop the stream or the recording, or quit.
+- **The icon next to the clock** shows a red dot while you stream or record. Click it to open the window. Right-click it to switch scenes, mute the microphone, stop the stream or the recording, hide the window (at any time, also when you are not live) or quit.
 - **Closing the window while you are live** (or recording) hides it instead of stopping: the stream carries on and the icon stays. To quit, right-click the icon → **Quit**, or press `Ctrl+Q`; KebiLive asks before stopping the stream. With nothing running, the X closes the app as usual. **Settings → General → In the background** turns this off.
 - Opening KebiLive again while it is hidden shows the window you already have instead of starting a second copy.
 - **The preview pauses by itself when you can't see it**: with the window hidden, minimized or completely covered by another one (a full screen game), KebiLive stops drawing the preview and the graphics card is left for the game and the stream. It comes back as soon as the window shows. The setting is in the same place.

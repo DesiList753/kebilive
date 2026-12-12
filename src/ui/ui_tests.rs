@@ -400,7 +400,7 @@ fn the_tray_menu_follows_the_app(cx: &mut TestAppContext) {
     config.audio.mic_muted = true;
     let (_handle, shell) = open_shell(cx, config);
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
-    let state = main.read_with(cx, |m, _| super::main_view::tray_state(m));
+    let state = main.read_with(cx, |m, _| super::main_view::tray_state(m, true));
     assert_eq!(state.tooltip, "KebiLive");
     assert!(!state.live);
     let labels: Vec<(u32, &str, bool)> = state
@@ -422,10 +422,11 @@ fn the_tray_menu_follows_the_app(cx: &mut TestAppContext) {
         ]
     );
     assert_eq!(state.menu.iter().filter(|item| **item == Item::Separator).count(), 3);
-    // Sin micrófono, sin su opción ni su separador.
+    // Sin micrófono, sin su opción ni su separador. Con la ventana a la vista, se puede ocultar.
     main.update(cx, |m, _| m.config.audio.mic_enabled = false);
-    let state = main.read_with(cx, |m, _| super::main_view::tray_state(m));
-    assert_eq!(state.menu.len(), 6);
+    let state = main.read_with(cx, |m, _| super::main_view::tray_state(m, false));
+    assert_eq!(state.menu.len(), 7);
+    assert_eq!(state.menu[1], Item::action(6, "Ocultar la ventana"));
     assert_eq!(state.menu.last(), Some(&Item::action(5, "Salir")));
     main.update(cx, |m, _| m.engine.shutdown());
 }

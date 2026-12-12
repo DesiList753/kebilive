@@ -1631,14 +1631,15 @@ const TRAY_STOP_STREAM: u32 = 2;
 const TRAY_STOP_RECORD: u32 = 3;
 const TRAY_MIC: u32 = 4;
 const TRAY_QUIT: u32 = 5;
+const TRAY_HIDE: u32 = 6;
 /// La primera escena; las demás, a continuación.
 const TRAY_SCENE: u32 = 100;
 /// Escenas que caben en el menú del icono.
 const TRAY_SCENES: usize = 30;
 
 /// Lo que enseña el icono junto al reloj: si se está en directo y un menú con
-/// lo que se puede hacer sin abrir la ventana.
-pub(super) fn tray_state(m: &MainView) -> ::platform::tray::State {
+/// lo que se puede hacer sin abrir la ventana. `hidden`: la ventana está oculta.
+pub(super) fn tray_state(m: &MainView, hidden: bool) -> ::platform::tray::State {
     use ::platform::tray::Item;
     let (streaming, recording) = (m.engine.is_streaming(), m.engine.is_recording());
     let tooltip = match (streaming, recording) {
@@ -1647,7 +1648,12 @@ pub(super) fn tray_state(m: &MainView) -> ::platform::tray::State {
         (false, true) => tr("KebiLive · Grabando", "KebiLive · Recording"),
         (false, false) => "KebiLive",
     };
-    let mut menu = vec![Item::action(TRAY_OPEN, tr("Abrir KebiLive", "Open KebiLive")), Item::Separator];
+    let mut menu = vec![Item::action(TRAY_OPEN, tr("Abrir KebiLive", "Open KebiLive"))];
+    if !hidden {
+        // En cualquier momento, también sin directo: queda sólo el icono.
+        menu.push(Item::action(TRAY_HIDE, tr("Ocultar la ventana", "Hide the window")));
+    }
+    menu.push(Item::Separator);
     for (i, scene) in m.config.scenes.iter().enumerate().take(TRAY_SCENES) {
         // En un menú de Windows «&» subraya la letra siguiente.
         menu.push(Item::checked(TRAY_SCENE + i as u32, scene.name.replace('&', "&&"), scene.id == m.config.active_scene));
@@ -1698,6 +1704,8 @@ pub struct Shell {
     tray_live: bool,
     /// Ya se avisó de que la ventana se oculta en vez de cerrarse.
     told_hidden: bool,
+    /// La ventana está oculta: sólo queda el icono junto al reloj.
+    hidden: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -1904,7 +1912,7 @@ impl Shell {
         });
         let mut shell = Self {
             close_state: CloseState::Open, main, top, preview, dock, status, meters, meter_slots,
-            chat_panel, show_chat, focus, system_window, tray, tray_live: false, told_hidden: false, _subs,
+            chat_panel, show_chat, focus, system_window, tray, tray_live: false, told_hidden: false, hidden: false, _subs,
         };
         shell.sync_tray(cx);
         shell
@@ -1915,11 +1923,11 @@ impl Shell {
     /// Pone al día el icono junto al reloj (no hace nada si ya lo estaba).
     fn sync_tray(&mut self, cx: &mut Context<Self>) {
         let Some(tray) = &self.tray else { return };
-        let state = tray_state(self.main.read(cx));
+        let state = tray_state(self.main.read(cx), self.hidden);
         let live = state.live;
         tray.set(state);
         // Con la ventana oculta nadie ve que el directo se cortó o terminó.
-        if self.tray_live && !live && self.system_window.is_some_and(::platform::window::is_hidden) {
+        if self.tray_live && !live && self.hidden {
             tray.notify(
                 "KebiLive",
                 tr("La retransmisión o la grabación terminó.", "The stream or the recording ended."),
@@ -1932,10 +1940,13 @@ impl Shell {
     fn tray_event(&mut self, event: ::platform::tray::Event, window: &mut Window, cx: &mut Context<Self>) {
         use ::platform::tray::Event;
         match event {
-            Event::Open | Event::Chosen(TRAY_OPEN) => self.show_window(),
+            Event::Open | Event::Chosen(TRAY_OPEN) => self.show_window(cx),
+            Event::Chosen(TRAY_HIDE) => {
+                self.hide_window(cx);
+            }
             Event::Chosen(TRAY_QUIT) => {
                 // La pregunta de «detener y salir» necesita la ventana a la vista.
-                self.show_window();
+                self.show_window(cx);
                 self.request_quit(window, cx);
             }
             Event::Chosen(id) => self.main.update(cx, |m, cx| match id {
@@ -1951,10 +1962,22 @@ impl Shell {
         }
     }
 
-    fn show_window(&self) {
+    fn show_window(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.system_window {
             ::platform::window::show(id);
+            self.hidden = false;
+            self.sync_tray(cx);
         }
+    }
+
+    /// Quita la ventana de la pantalla y de la barra de tareas; la app sigue,
+    /// con su icono junto al reloj. Sin icono no se oculta: no habría cómo volver.
+    fn hide_window(&mut self, cx: &mut Context<Self>) -> bool {
+        let (Some(_), Some(id)) = (&self.tray, self.system_window) else { return false };
+        ::platform::window::hide(id);
+        self.hidden = true;
+        self.sync_tray(cx);
+        true
     }
 
     /// La X de la ventana. Con un directo o una grabación en marcha la oculta
@@ -1966,9 +1989,8 @@ impl Shell {
         let m = self.main.read(cx);
         let (streaming, recording) = (m.engine.is_streaming(), m.engine.is_recording());
         let keep = (streaming || recording) && !m.config.ui.close_quits_live;
-        if keep && let (Some(tray), Some(id)) = (&self.tray, self.system_window) {
-            ::platform::window::hide(id);
-            if !self.told_hidden {
+        if keep && self.hide_window(cx) {
+            if !self.told_hidden && let Some(tray) = &self.tray {
                 self.told_hidden = true;
                 let title = if streaming {
                     tr("KebiLive sigue en directo", "KebiLive is still live")
