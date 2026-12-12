@@ -75,6 +75,7 @@ pub enum AppIcon {
     Flame,
     Sparkles,
     Star,
+    FolderPlus,
 }
 
 impl AppIcon {
@@ -114,6 +115,7 @@ impl AppIcon {
             AppIcon::Flame => "kebilive/flame.svg",
             AppIcon::Sparkles => "kebilive/sparkles.svg",
             AppIcon::Star => "kebilive/star.svg",
+            AppIcon::FolderPlus => "kebilive/folder-plus.svg",
         }
     }
 
@@ -133,7 +135,7 @@ const ICONS: &[(&str, &[u8])] = embedded_icons![
     "monitor", "window", "camera", "image", "type", "lock", "unlock", "volume", "volume-off", "mic-off",
     "radio", "record", "pencil", "layers", "timer", "play", "pause", "rotate-ccw",
     "film", "message-square", "messages-square", "send", "log-in", "wrench", "badge-check", "monitor-up", "blend", "smartphone",
-    "megaphone", "gift", "users", "flame", "sparkles", "star", "twitch",
+    "megaphone", "gift", "users", "flame", "sparkles", "star", "folder-plus", "twitch",
 ];
 
 /// Logos oficiales a color (Simple Icons, CC0). Se pintan con `img()`, que

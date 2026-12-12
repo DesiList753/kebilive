@@ -81,9 +81,7 @@ pub fn scene_for(scenes: &[Scene], scene: &Scene) -> Scene {
     let mut copy = scene.clone();
     copy.id = new_id();
     copy.name = unique_name(&scene.name, |n| scenes.iter().any(|s| s.name == n));
-    for source in &mut copy.sources {
-        source.id = new_id();
-    }
+    copy.renew_ids();
     copy
 }
 

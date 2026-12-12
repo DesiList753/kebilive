@@ -23,7 +23,7 @@ use super::{
 use super::{Scene1, Scene2, Scene3, Scene4, Scene5, Scene6, Scene7, Scene8, Scene9};
 use crate::config::{
     Canvas, Config, Countdown, CountdownState, CountdownStyle, Crop, Destination, MouseAction, MouseBinding, Platform,
-    Rect, Scene, Source,
+    Rect, Row, Scene, Source, Spot,
     FRAME_RATES, SourceKind, TRANSITION_DURATIONS, TransitionKind, now_ms,
 };
 use crate::engine::compositor;
@@ -140,6 +140,8 @@ pub struct MainView {
     pub config: Config,
     pub engine: Engine,
     pub selected: Option<u64>,
+    /// Carpeta elegida en la lista de fuentes (ver [`MainView::selected_folder`]).
+    selected_folder: Option<u64>,
     pub stats: Stats,
     /// Micrófonos conectados y el predeterminado del sistema (se refrescan cada segundo).
     pub mics: Vec<DeviceInfo>,
@@ -302,6 +304,7 @@ impl MainView {
             config,
             engine,
             selected: None,
+            selected_folder: None,
             stats: Stats::default(),
             mics: devices::list_microphones(),
             default_mic: devices::default_microphone(),
@@ -675,6 +678,8 @@ impl MainView {
     /// Tras modificar la escena activa: actualiza el motor, lo apunta en el
     /// historial de deshacer y marca para guardar.
     pub fn scene_changed(&mut self, cx: &mut Context<Self>) {
+        // Una fuente pegada o recuperada al deshacer vuelve junto a las de su carpeta.
+        self.config.active_scene_mut().normalize_folders();
         self.note_scene_switch();
         self.countdowns_on_shown();
         self.history.record(&self.config.scenes, self.config.active_scene, true);
@@ -739,6 +744,7 @@ impl MainView {
     fn restore(&mut self, step: history::Step, cx: &mut Context<Self>) {
         let mut scenes = step.scenes;
         history::keep_countdown_state(&mut scenes, &self.config.scenes);
+        history::keep_folding(&mut scenes, &self.config.scenes);
         let prev = std::mem::replace(&mut self.config.scenes, scenes);
         // Un paso anterior a activar el lienzo vertical no tiene sus posiciones.
         self.config.ensure_vertical_layouts();
@@ -799,6 +805,7 @@ impl MainView {
     fn paste_source(&mut self, source: &Source, cx: &mut Context<Self>) {
         let copy = clipboard::source_for(self.config.active_scene(), source);
         self.selected = Some(copy.id);
+        self.selected_folder = None;
         self.config.active_scene_mut().sources.push(copy);
         self.target = EditTarget::Sources;
         self.scene_changed(cx);
@@ -815,6 +822,7 @@ impl MainView {
     fn focus_source(&mut self, id: u64, cx: &mut Context<Self>) {
         self.target = EditTarget::Sources;
         self.selected = Some(id);
+        self.selected_folder = None;
         cx.notify();
     }
 
@@ -1111,9 +1119,7 @@ impl MainView {
         let mut copy = self.config.active_scene().clone();
         copy.id = crate::config::new_id();
         copy.name = trf!("{} (copia)", "{} (copy)", copy.name);
-        for source in &mut copy.sources {
-            source.id = crate::config::new_id();
-        }
+        copy.renew_ids();
         self.config.active_scene = copy.id;
         self.config.scenes.push(copy);
         self.selected = None;
@@ -1190,36 +1196,142 @@ impl MainView {
         let id = source.id;
         self.config.active_scene_mut().sources.push(source);
         self.selected = Some(id);
+        self.selected_folder = None;
         self.scene_changed(cx);
         id
     }
 
+    /// Borra la fuente seleccionada o, si lo seleccionado es una carpeta, la
+    /// carpeta con sus fuentes.
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.selected.take() {
             self.config.active_scene_mut().sources.retain(|s| s.id != id);
             self.scene_changed(cx);
+        } else if let Some(folder) = self.selected_folder() {
+            self.delete_folder(folder, cx);
         }
     }
 
-    /// `delta` > 0 sube la fuente hacia el frente.
-    /// Suelta la fuente arrastrada `id` en el sitio de `onto` en la lista.
-    fn drop_source(&mut self, id: u64, onto: u64, cx: &mut Context<Self>) {
-        self.focus_source(id, cx);
-        if self.config.active_scene_mut().move_source(id, onto) {
+    /// Suelta en la lista lo que se arrastra (una fuente o una carpeta entera)
+    /// sobre una fila: otra fuente o la cabecera de una carpeta.
+    fn drop_in_list(&mut self, item: Spot, onto: Spot, cx: &mut Context<Self>) {
+        let moved = match item {
+            Spot::Source(id) => {
+                self.focus_source(id, cx);
+                self.config.active_scene_mut().drop_source(id, onto)
+            }
+            Spot::Folder(id) => {
+                self.focus_folder(id, cx);
+                self.config.active_scene_mut().drop_folder(id, onto)
+            }
+        };
+        if moved {
             self.scene_changed(cx);
         }
     }
 
+    /// `delta` > 0 trae hacia el frente la fuente o la carpeta seleccionada.
     fn reorder_selected(&mut self, delta: i32, cx: &mut Context<Self>) {
-        let Some(id) = self.selected else { return };
-        let sources = &mut self.config.active_scene_mut().sources;
-        let Some(ix) = sources.iter().position(|s| s.id == id) else { return };
-        let target = ix as i32 + delta;
-        if target < 0 || target >= sources.len() as i32 {
-            return;
+        let folder = self.selected_folder();
+        let scene = self.config.active_scene_mut();
+        let moved = match (self.selected, folder) {
+            (Some(id), _) => scene.step_source(id, delta),
+            (None, Some(id)) => scene.step_folder(id, delta),
+            (None, None) => false,
+        };
+        if moved {
+            self.scene_changed(cx);
         }
-        sources.swap(ix, target as usize);
+    }
+
+    // ----- carpetas de fuentes -----
+
+    /// La carpeta elegida en la lista: sólo cuenta sin fuente seleccionada y
+    /// mientras siga en la escena activa.
+    pub fn selected_folder(&self) -> Option<u64> {
+        self.selected_folder.filter(|id| self.selected.is_none() && self.config.active_scene().folder(*id).is_some())
+    }
+
+    /// Clic en la cabecera de una carpeta.
+    pub fn focus_folder(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.target = EditTarget::Sources;
+        self.selected = None;
+        self.selected_folder = Some(id);
+        cx.notify();
+    }
+
+    /// Carpeta nueva en la escena activa; con `with`, con esa fuente dentro.
+    pub fn add_folder(&mut self, with: Option<u64>, cx: &mut Context<Self>) -> u64 {
+        let scene = self.config.active_scene_mut();
+        let name = (1..)
+            .map(|n| trf!("Carpeta {}", "Folder {}", n))
+            .find(|name| !scene.folders.iter().any(|f| f.name == *name))
+            .expect("siempre hay un nombre libre");
+        let id = scene.add_folder(name, with);
+        self.focus_folder(id, cx);
         self.scene_changed(cx);
+        id
+    }
+
+    pub fn rename_folder(&mut self, id: u64, name: String, cx: &mut Context<Self>) {
+        let name = name.trim();
+        if !name.is_empty()
+            && let Some(folder) = self.config.active_scene_mut().folder_mut(id)
+        {
+            folder.name = name.to_string();
+            self.scene_changed(cx);
+        }
+    }
+
+    /// Pliega o despliega la carpeta. Es cómo se mira la lista, no una
+    /// edición: se guarda, pero no deja paso de deshacer.
+    pub fn fold_folder(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(folder) = self.config.active_scene_mut().folder_mut(id) {
+            folder.collapsed = !folder.collapsed;
+            self.dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// Cambia las carpetas de la escena activa; `edit` devuelve si ha cambiado algo.
+    fn edit_folders(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Scene, Canvas) -> bool) {
+        let canvas = self.editing_canvas();
+        if edit(self.config.active_scene_mut(), canvas) {
+            self.scene_changed(cx);
+        }
+    }
+
+    /// Oculta de una vez las fuentes de la carpeta en el lienzo que se edita,
+    /// o vuelve a mostrar las que se veían.
+    pub fn toggle_folder_shown(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.edit_folders(cx, |scene, canvas| {
+            let show = !scene.folder_shown(id, canvas);
+            scene.show_folder(id, canvas, show)
+        });
+    }
+
+    /// Bloquea la posición de todas las fuentes de la carpeta, o las desbloquea.
+    pub fn toggle_folder_locked(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.edit_folders(cx, |scene, _| {
+            let lock = !scene.folder_locked(id);
+            scene.lock_folder(id, lock)
+        });
+    }
+
+    /// Quita la carpeta y deja sus fuentes sueltas donde están.
+    pub fn dissolve_folder(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.edit_folders(cx, |scene, _| scene.dissolve_folder(id));
+    }
+
+    /// Borra la carpeta con todas sus fuentes.
+    pub fn delete_folder(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.edit_folders(cx, |scene, _| scene.remove_folder(id));
+    }
+
+    /// Mete la fuente en una carpeta o la saca (`None`).
+    pub fn move_to_folder(&mut self, source: u64, folder: Option<u64>, cx: &mut Context<Self>) {
+        self.focus_source(source, cx);
+        self.edit_folders(cx, |scene, _| scene.set_folder(source, folder));
     }
 
     fn nudge(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
@@ -1396,6 +1508,7 @@ impl MainView {
         match hit {
             Some((id, locked, rect, crop)) => {
                 self.selected = Some(id);
+                self.selected_folder = None;
                 self.drag = (!locked).then_some(Drag {
                     id,
                     kind: DragKind::Move,
@@ -1406,6 +1519,7 @@ impl MainView {
             }
             None => {
                 self.selected = None;
+                self.selected_folder = None;
                 self.drag = None;
             }
         }
@@ -2285,10 +2399,11 @@ impl Render for Shell {
     }
 }
 
-/// Fuente que se arrastra en la lista para cambiar su orden.
+/// Lo que se arrastra en la lista de fuentes para cambiar su orden: una
+/// fuente o una carpeta entera.
 #[derive(Clone)]
 struct DraggedSource {
-    id: u64,
+    item: Spot,
     /// Su fila en la lista al empezar (0 = la de delante).
     row: usize,
     name: SharedString,
@@ -3513,7 +3628,7 @@ fn lucide(name: &'static str) -> Icon {
 /// Opción de menú contextual que actúa sobre `MainView`.
 fn menu_item(
     main: &WeakEntity<MainView>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     f: impl Fn(&mut MainView, &mut Window, &mut Context<MainView>) + 'static,
 ) -> PopupMenuItem {
     let main = main.clone();
@@ -3550,21 +3665,59 @@ fn scene_menu(menu: PopupMenu, main: &WeakEntity<MainView>, id: u64, can_paste: 
         )
 }
 
-fn source_menu(menu: PopupMenu, main: &WeakEntity<MainView>, id: u64, can_paste: bool) -> PopupMenu {
-    menu.item(menu_item(main, tr("Copiar fuente", "Copy source"), move |m, window, cx| m.copy_source(id, window, cx)).action(Box::new(CopyItem)))
+/// Menú de una fuente de la lista. `folders`: las carpetas de la escena;
+/// `inside`: la suya.
+fn source_menu(
+    menu: PopupMenu,
+    main: &WeakEntity<MainView>,
+    id: u64,
+    can_paste: bool,
+    folders: &[(u64, SharedString)],
+    inside: Option<u64>,
+) -> PopupMenu {
+    let mut menu = menu
+        .item(menu_item(main, tr("Copiar fuente", "Copy source"), move |m, window, cx| m.copy_source(id, window, cx)).action(Box::new(CopyItem)))
         .item(menu_item(main, tr("Pegar", "Paste"), |m, _, cx| m.paste(cx)).action(Box::new(PasteItem)).disabled(!can_paste))
         .separator()
         .item(menu_item(main, tr("Propiedades…", "Properties…"), move |m, window, cx| {
             m.focus_source(id, cx);
             dialogs::edit_source(m, id, window, cx);
         }))
-        .item(
-            menu_item(main, tr("Eliminar", "Delete"), move |m, _, cx| {
-                m.focus_source(id, cx);
-                m.delete_selected(cx);
-            })
-            .action(Box::new(DeleteSelected)),
-        )
+        .separator()
+        .item(menu_item(main, tr("Nueva carpeta con esta fuente", "New folder with this source"), move |m, _, cx| {
+            m.add_folder(Some(id), cx);
+        }));
+    for (folder, name) in folders.iter().filter(|(folder, _)| Some(*folder) != inside) {
+        let folder = *folder;
+        let label = trf!("Mover a «{}»", "Move to “{}”", name);
+        menu = menu.item(menu_item(main, label, move |m, _, cx| m.move_to_folder(id, Some(folder), cx)));
+    }
+    if inside.is_some() {
+        let label = tr("Sacar de la carpeta", "Take out of the folder");
+        menu = menu.item(menu_item(main, label, move |m, _, cx| m.move_to_folder(id, None, cx)));
+    }
+    menu.separator().item(
+        menu_item(main, tr("Eliminar", "Delete"), move |m, _, cx| {
+            m.focus_source(id, cx);
+            m.delete_selected(cx);
+        })
+        .action(Box::new(DeleteSelected)),
+    )
+}
+
+/// Menú de la cabecera de una carpeta de fuentes.
+fn folder_menu(menu: PopupMenu, main: &WeakEntity<MainView>, id: u64, shown: bool, locked: bool, empty: bool) -> PopupMenu {
+    let eye = if shown { tr("Ocultar sus fuentes", "Hide its sources") } else { tr("Mostrar sus fuentes", "Show its sources") };
+    let lock = if locked { tr("Desbloquear sus fuentes", "Unlock its sources") } else { tr("Bloquear sus fuentes", "Lock its sources") };
+    menu.item(menu_item(main, tr("Renombrar…", "Rename…"), move |m, window, cx| dialogs::rename_folder(m, id, window, cx)))
+        .separator()
+        .item(menu_item(main, eye, move |m, _, cx| m.toggle_folder_shown(id, cx)).disabled(empty))
+        .item(menu_item(main, lock, move |m, _, cx| m.toggle_folder_locked(id, cx)).disabled(empty))
+        .separator()
+        .item(menu_item(main, tr("Desagrupar (conserva las fuentes)", "Ungroup (keeps the sources)"), move |m, _, cx| m.dissolve_folder(id, cx)))
+        .item(menu_item(main, tr("Eliminar la carpeta y sus fuentes", "Delete the folder and its sources"), move |m, _, cx| {
+            m.delete_folder(id, cx)
+        }))
 }
 
 /// Problemas que conviene revisar antes de emitir (vacío: todo en orden).
@@ -3771,7 +3924,7 @@ impl Dock {
     fn sources_panel(&self, m: &MainView, cx: &App) -> Div {
         let main = &self.main;
         let theme = cx.theme();
-        let has_selection = m.selected.is_some();
+        let has_selection = m.selected.is_some() || m.selected_folder().is_some();
         let weak = main.downgrade();
         let add = Button::new("source-add").ghost().xsmall().icon(IconName::Plus).tooltip(tr("Añadir fuente", "Add source")).dropdown_menu(
             move |menu, _, _| {
@@ -3805,6 +3958,14 @@ impl Dock {
             .gap_0p5()
             .child(add)
             .child(
+                tool("source-folder", AppIcon::FolderPlus.icon(), tr("Nueva carpeta (con la fuente seleccionada)", "New folder (with the selected source)"))
+                    .on_click(on(main, |m, _: &ClickEvent, _, cx| {
+                        // La que ya está en una carpeta se queda en ella: la nueva nace vacía.
+                        let loose = m.selected.filter(|id| m.config.active_scene().folder_of(*id).is_none());
+                        m.add_folder(loose, cx);
+                    })),
+            )
+            .child(
                 tool("source-up", IconName::ArrowUp, tr("Traer adelante", "Bring forward"))
                     .disabled(!has_selection)
                     .on_click(on(main, |m, _: &ClickEvent, _, cx| m.reorder_selected(1, cx))),
@@ -3820,19 +3981,103 @@ impl Dock {
                     .on_click(on(main, |m, _: &ClickEvent, window, cx| {
                         if let Some(id) = m.selected {
                             dialogs::edit_source(m, id, window, cx);
+                        } else if let Some(folder) = m.selected_folder() {
+                            dialogs::rename_folder(m, folder, window, cx);
                         }
                     })),
             )
             .child(
-                tool("source-del", IconName::Delete, tr("Eliminar fuente (⌫)", "Delete source (⌫)"))
+                tool("source-del", IconName::Delete, tr("Eliminar (⌫)", "Delete (⌫)"))
                     .disabled(!has_selection)
                     .on_click(on(main, |m, _: &ClickEvent, _, cx| m.delete_selected(cx))),
             );
         let can_paste = matches!(m.clipboard, Some(Clip::Source(_)));
-        // La lista muestra primero la fuente que queda delante.
         let now = now_ms();
         let editing = m.editing_canvas();
-        let rows = m.config.active_scene().sources.iter().rev().enumerate().map(|(ix, source)| {
+        let scene = m.config.active_scene();
+        let folders: Rc<[(u64, SharedString)]> = scene.folders.iter().map(|f| (f.id, f.name.clone().into())).collect();
+        let selected_folder = m.selected_folder();
+        let line = |style: StyleRefinement, from: usize, ix: usize| match from.cmp(&ix) {
+            // Raya arriba si sube (queda delante) y abajo si baja.
+            std::cmp::Ordering::Greater => style.border_t_2().pt_0().border_color(palette::accent()),
+            std::cmp::Ordering::Less => style.border_b_2().pb_0().border_color(palette::accent()),
+            std::cmp::Ordering::Equal => style,
+        };
+        let folder_row = |ix: usize, folder: &crate::config::Folder, count: usize| {
+            let id = folder.id;
+            let selected = selected_folder == Some(id);
+            let (shown, locked, empty) = (scene.folder_shown(id, editing), scene.folder_locked(id), count == 0);
+            let dim = if shown || empty { theme.foreground } else { theme.muted_foreground };
+            let icon = lucide(if folder.collapsed { "folder" } else { "folder-open" });
+            let dragged = DraggedSource { item: Spot::Folder(id), row: ix, name: folder.name.clone().into(), icon: icon.clone() };
+            h_flex()
+                .id(("folder", ix))
+                .debug_selector(move || format!("folder-row-{ix}"))
+                .h(px(30.))
+                .px_1()
+                .py(px(2.))
+                .gap_1()
+                .rounded(theme.radius)
+                .cursor_pointer()
+                .when(selected, |el| el.bg(palette::row_selected()))
+                .when(!selected, |el| el.hover(|s| s.bg(palette::row_hover())))
+                .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                // Una fuente entra en la carpeta: se marca entera. Otra carpeta
+                // cambia de sitio con ella: la raya.
+                .drag_over::<DraggedSource>(move |style, dragged, _, _| match dragged.item {
+                    Spot::Source(_) => style.bg(palette::row_selected()),
+                    Spot::Folder(_) => line(style, dragged.row, ix),
+                })
+                .on_drop(on(main, move |m, dragged: &DraggedSource, _, cx| m.drop_in_list(dragged.item, Spot::Folder(id), cx)))
+                .on_click(on(main, move |m, ev: &ClickEvent, window, cx| {
+                    m.focus_folder(id, cx);
+                    if ev.click_count() >= 2 {
+                        dialogs::rename_folder(m, id, window, cx);
+                    }
+                }))
+                .on_mouse_down(MouseButton::Right, on(main, move |m, _: &MouseDownEvent, _, cx| m.focus_folder(id, cx)))
+                .child(
+                    Button::new(("folder-fold", ix))
+                        .ghost()
+                        .xsmall()
+                        .icon(lucide(if folder.collapsed { "chevron-right" } else { "chevron-down" }))
+                        .tooltip(if folder.collapsed { tr("Desplegar", "Expand") } else { tr("Plegar", "Collapse") })
+                        .on_click(on(main, move |m, _: &ClickEvent, _, cx| m.fold_folder(id, cx))),
+                )
+                .child(icon.small().text_color(theme.muted_foreground))
+                .child(div().flex_1().min_w_0().pl_1().truncate().text_sm().font_medium().text_color(dim).child(folder.name.clone()))
+                .child(div().px_1().text_xs().text_color(theme.muted_foreground).child(count.to_string()))
+                // El candado y el ojo, en columna con los de las fuentes.
+                .child(h_flex().gap_2().child(
+                    Button::new(("folder-lock", ix))
+                        .ghost()
+                        .xsmall()
+                        .icon(if locked { AppIcon::Lock.icon() } else { AppIcon::Unlock.icon() })
+                        .tooltip(if locked { tr("Desbloquear sus fuentes", "Unlock its sources") } else { tr("Bloquear sus fuentes", "Lock its sources") })
+                        .disabled(empty)
+                        .on_click(on(main, move |m, _: &ClickEvent, _, cx| m.toggle_folder_locked(id, cx))),
+                ).child(
+                    Button::new(("folder-eye", ix))
+                        .ghost()
+                        .xsmall()
+                        .icon(if shown || empty { IconName::Eye } else { IconName::EyeOff })
+                        .tooltip(if shown { tr("Ocultar sus fuentes", "Hide its sources") } else { tr("Mostrar sus fuentes", "Show its sources") })
+                        .disabled(empty)
+                        .on_click(on(main, move |m, _: &ClickEvent, _, cx| m.toggle_folder_shown(id, cx))),
+                ))
+                .context_menu({
+                    let weak = main.downgrade();
+                    move |menu, _, _| folder_menu(menu, &weak, id, shown, locked, empty)
+                })
+                .into_any_element()
+        };
+        // La lista muestra primero la fuente que queda delante; cada carpeta,
+        // con las suyas debajo.
+        let rows = scene.rows().into_iter().enumerate().map(|(ix, row)| {
+            let (source, inside) = match row {
+                Row::Folder { folder, count } => return folder_row(ix, folder, count),
+                Row::Source { source, inside } => (source, inside),
+            };
             let id = source.id;
             let selected = m.selected == Some(id);
             let visible = source.layout(editing).visible;
@@ -3841,12 +4086,14 @@ impl Dock {
                 SourceKind::Countdown(c) => Some((c.is_running(now), c.state == CountdownState::Stopped)),
                 _ => None,
             };
-            let dragged = DraggedSource { id, row: ix, name: source.name.clone().into(), icon: source_icon(&source.kind) };
+            let dragged = DraggedSource { item: Spot::Source(id), row: ix, name: source.name.clone().into(), icon: source_icon(&source.kind) };
+            let (folders, folder) = (folders.clone(), source.folder);
             h_flex()
                 .id(("source", ix))
                 .debug_selector(move || format!("source-row-{ix}"))
                 .h(px(30.))
-                .pl_2()
+                // Las de una carpeta, sangradas bajo su cabecera.
+                .pl(px(if inside { 28. } else { 8. }))
                 .pr_1()
                 // El hueco de la raya que marca dónde caerá una fuente arrastrada.
                 .py(px(2.))
@@ -3856,13 +4103,8 @@ impl Dock {
                 .when(selected, |el| el.bg(palette::row_selected()))
                 .when(!selected, |el| el.hover(|s| s.bg(palette::row_hover())))
                 .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-                // Raya arriba si sube (queda delante) y abajo si baja.
-                .drag_over::<DraggedSource>(move |style, dragged, _, _| match dragged.row.cmp(&ix) {
-                    std::cmp::Ordering::Greater => style.border_t_2().pt_0().border_color(palette::accent()),
-                    std::cmp::Ordering::Less => style.border_b_2().pb_0().border_color(palette::accent()),
-                    std::cmp::Ordering::Equal => style,
-                })
-                .on_drop(on(main, move |m, dragged: &DraggedSource, _, cx| m.drop_source(dragged.id, id, cx)))
+                .drag_over::<DraggedSource>(move |style, dragged, _, _| line(style, dragged.row, ix))
+                .on_drop(on(main, move |m, dragged: &DraggedSource, _, cx| m.drop_in_list(dragged.item, Spot::Source(id), cx)))
                 .on_click(on(main, move |m, ev: &ClickEvent, window, cx| {
                     m.focus_source(id, cx);
                     if ev.click_count() >= 2 {
@@ -3920,13 +4162,19 @@ impl Dock {
                 )
                 .context_menu({
                     let weak = main.downgrade();
-                    move |menu, _, _| source_menu(menu, &weak, id, can_paste)
+                    move |menu, _, _| source_menu(menu, &weak, id, can_paste, &folders, folder)
                 })
+                .into_any_element()
         });
         let list = v_flex().size_full().p_1().gap_0p5().overflow_y_scrollbar().children(rows);
         let body = div().id("sources-list").size_full().child(list).context_menu({
             let weak = main.downgrade();
-            move |menu, _, _| menu.item(menu_item(&weak, tr("Pegar", "Paste"), |m, _, cx| m.paste(cx)).action(Box::new(PasteItem)).disabled(!can_paste))
+            move |menu, _, _| {
+                menu.item(menu_item(&weak, tr("Nueva carpeta", "New folder"), |m, _, cx| {
+                    m.add_folder(None, cx);
+                }))
+                .item(menu_item(&weak, tr("Pegar", "Paste"), |m, _, cx| m.paste(cx)).action(Box::new(PasteItem)).disabled(!can_paste))
+            }
         });
         panel("Fuentes", "Sources", actions, body, cx)
     }

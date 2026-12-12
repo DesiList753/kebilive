@@ -343,13 +343,33 @@ fn pick_device(m: &mut MainView, kind: NewSource, found: Devices, window: &mut W
 pub fn rename_scene(m: &mut MainView, window: &mut Window, cx: &mut Context<MainView>) {
     let scene_id = m.config.active_scene().id;
     let current = m.config.active_scene().name.clone();
-    let input = cx.new(|cx| InputState::new(window, cx).default_value(current).placeholder(tr("Nombre de la escena", "Scene name")));
+    let texts = (tr("Renombrar escena", "Rename scene"), tr("Nombre de la escena", "Scene name"));
+    rename(texts, current, window, cx, move |m, name, cx| m.rename_scene_by_id(scene_id, name, cx));
+}
+
+/// Renombra una carpeta de fuentes de la escena activa.
+pub fn rename_folder(m: &mut MainView, id: u64, window: &mut Window, cx: &mut Context<MainView>) {
+    let Some(current) = m.config.active_scene().folder(id).map(|f| f.name.clone()) else { return };
+    let texts = (tr("Renombrar carpeta", "Rename folder"), tr("Nombre de la carpeta", "Folder name"));
+    rename(texts, current, window, cx, move |m, name, cx| m.rename_folder(id, name, cx));
+}
+
+/// Diálogo con un campo para el nombre nuevo: (título, texto del campo vacío).
+fn rename(
+    (title, placeholder): (&'static str, &'static str),
+    current: String,
+    window: &mut Window,
+    cx: &mut Context<MainView>,
+    apply: impl Fn(&mut MainView, String, &mut Context<MainView>) + 'static,
+) {
+    let input = cx.new(|cx| InputState::new(window, cx).default_value(current).placeholder(placeholder));
     let main = cx.entity().downgrade();
+    let apply = Rc::new(apply);
     input.update(cx, |state, cx| state.focus(window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
-        let (input2, main) = (input.clone(), main.clone());
+        let (input2, main, apply) = (input.clone(), main.clone(), apply.clone());
         dialog
-            .title(tr("Renombrar escena", "Rename scene"))
+            .title(title)
             .w(px(420.))
             .child(Input::new(&input))
             .footer(
@@ -359,7 +379,7 @@ pub fn rename_scene(m: &mut MainView, window: &mut Window, cx: &mut Context<Main
             )
             .on_ok(move |_, _, cx| {
                 let name = input2.read(cx).value().to_string();
-                main.update(cx, |m, cx| m.rename_scene_by_id(scene_id, name, cx)).ok();
+                main.update(cx, |m, cx| apply(m, name, cx)).ok();
                 true
             })
     });

@@ -1,7 +1,7 @@
 //! Deshacer y rehacer, copiar y pegar, y columnas redimensionables del panel inferior.
 
 use super::{frame, open, test_config};
-use crate::config::{MouseAction, MouseBinding, SourceKind};
+use crate::config::{MouseAction, MouseBinding, Row, SourceKind};
 use crate::ui::main_view::Shell;
 use gpui_kit::{AppContext as _, Bounds, TestAppContext, WindowBounds, WindowOptions, px, size};
 
@@ -196,19 +196,7 @@ fn sources_reorder_by_dragging_them_in_the_list(cx: &mut TestAppContext) {
     };
     let mut cx = gpui_kit::VisualTestContext::from_window(handle, cx);
     let drag = |cx: &mut gpui_kit::VisualTestContext, from: usize, to: usize| {
-        cx.update(frame);
-        let row = |cx: &mut gpui_kit::VisualTestContext, ix: usize| {
-            cx.debug_bounds(format!("source-row-{ix}").leak()).expect("fila de la fuente").center()
-        };
-        let (start, end) = (row(cx, from), row(cx, to));
-        let none = gpui_kit::Modifiers::none();
-        cx.simulate_mouse_down(start, gpui_kit::MouseButton::Left, none);
-        for step in 1..=4 {
-            let t = step as f32 / 4.;
-            let at = gpui_kit::point(start.x, start.y + (end.y - start.y) * t);
-            cx.simulate_mouse_move(at, gpui_kit::MouseButton::Left, none);
-        }
-        cx.simulate_mouse_up(end, gpui_kit::MouseButton::Left, none);
+        drag_row(cx, format!("source-row-{from}").leak(), format!("source-row-{to}").leak());
     };
     let [fondo, camara, titulo] = ids;
     // La lista muestra delante lo último: «Título», «Cámara», «Fondo».
@@ -222,4 +210,111 @@ fn sources_reorder_by_dragging_them_in_the_list(cx: &mut TestAppContext) {
         assert_eq!(m.config.active_scene().sources.iter().map(|s| s.id).collect::<Vec<_>>(), [camara, titulo, fondo]);
         m.engine.shutdown();
     });
+}
+
+/// Arrastra una fila de la lista de fuentes hasta otra (por sus selectores).
+fn drag_row(cx: &mut gpui_kit::VisualTestContext, from: &'static str, to: &'static str) {
+    cx.update(frame);
+    let (start, end) = (cx.debug_bounds(from).expect("la fila").center(), cx.debug_bounds(to).expect("la fila").center());
+    let none = gpui_kit::Modifiers::none();
+    cx.simulate_mouse_down(start, gpui_kit::MouseButton::Left, none);
+    for step in 1..=4 {
+        let t = step as f32 / 4.;
+        let at = gpui_kit::point(start.x, start.y + (end.y - start.y) * t);
+        cx.simulate_mouse_move(at, gpui_kit::MouseButton::Left, none);
+    }
+    cx.simulate_mouse_up(end, gpui_kit::MouseButton::Left, none);
+}
+
+#[gpui_kit::test]
+fn sources_are_organised_in_folders(cx: &mut TestAppContext) {
+    let (handle, main) = open(cx);
+    let [fondo, juego, camara, marco] = main.update(cx, |m, cx| {
+        ["Fondo", "Juego", "Cámara", "Marco"].map(|name| m.add_source(name.into(), SourceKind::Color { rgb: 0 }, cx))
+    });
+    let mut cx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    // Lo que enseña la lista, de arriba abajo.
+    let list = |cx: &mut gpui_kit::VisualTestContext| {
+        main.read_with(cx, |m, _| {
+            let text = |row| match row {
+                Row::Folder { folder, count } => format!("[{} {count}]", folder.name),
+                Row::Source { source, inside } => format!("{}{}", if inside { "·" } else { "" }, source.name),
+            };
+            m.config.active_scene().rows().into_iter().map(text).collect::<Vec<_>>().join(" ")
+        })
+    };
+    let folder = main.update(&mut cx, |m, cx| {
+        let folder = m.add_folder(Some(juego), cx);
+        assert_eq!((m.selected, m.selected_folder()), (None, Some(folder)), "queda elegida la carpeta nueva");
+        m.move_to_folder(camara, Some(folder), cx);
+        assert_eq!((m.selected, m.selected_folder()), (Some(camara), None));
+        folder
+    });
+    assert_eq!(list(&mut cx), "Marco [Carpeta 1 2] ·Cámara ·Juego Fondo");
+
+    // Clic en la cabecera: se elige la carpeta, no una fuente.
+    cx.update(frame);
+    let header = cx.debug_bounds("folder-row-1").expect("la cabecera de la carpeta").center();
+    cx.simulate_click(header, gpui_kit::Modifiers::none());
+    main.update(&mut cx, |m, cx| {
+        assert_eq!((m.selected, m.selected_folder()), (None, Some(folder)));
+
+        // El ojo de la carpeta oculta las suyas, y al volver respeta la que ya estaba oculta.
+        m.edit_source(juego, |s| s.visible = false);
+        m.scene_changed(cx);
+        m.toggle_folder_shown(folder, cx);
+        assert!(!m.source(camara).unwrap().visible && m.source(marco).unwrap().visible);
+        m.toggle_folder_shown(folder, cx);
+        assert!(m.source(camara).unwrap().visible && !m.source(juego).unwrap().visible);
+
+        // El candado bloquea todas, y se deshace de una vez.
+        m.toggle_folder_locked(folder, cx);
+        assert!(m.source(camara).unwrap().locked && m.source(juego).unwrap().locked && !m.source(fondo).unwrap().locked);
+        m.undo(cx);
+        assert!(!m.source(camara).unwrap().locked && !m.source(juego).unwrap().locked);
+
+        // Plegarla esconde sus filas.
+        m.fold_folder(folder, cx);
+    });
+    assert_eq!(list(&mut cx), "Marco [Carpeta 1 2] Fondo");
+
+    // Una fuente soltada en la cabecera entra en la carpeta.
+    drag_row(&mut cx, "source-row-0", "folder-row-1");
+    assert_eq!(list(&mut cx), "[Carpeta 1 3] Fondo");
+    main.update(&mut cx, |m, cx| m.fold_folder(folder, cx));
+    assert_eq!(list(&mut cx), "[Carpeta 1 3] ·Marco ·Cámara ·Juego Fondo");
+
+    // Arrastrar la cabecera mueve la carpeta entera.
+    drag_row(&mut cx, "folder-row-0", "source-row-4");
+    assert_eq!(list(&mut cx), "Fondo [Carpeta 1 3] ·Marco ·Cámara ·Juego");
+    main.read_with(&cx, |m, _| assert_eq!((m.selected, m.selected_folder()), (None, Some(folder))));
+
+    // Soltada sobre una fuente de la carpeta, entra en su sitio.
+    drag_row(&mut cx, "source-row-0", "source-row-3");
+    assert_eq!(list(&mut cx), "[Carpeta 1 4] ·Marco ·Cámara ·Fondo ·Juego");
+    main.update(&mut cx, |m, cx| {
+        // Plegar no es un paso de deshacer: lo último deshecho es el arrastre.
+        m.fold_folder(folder, cx);
+        m.undo(cx);
+        assert!(m.config.active_scene().folder(folder).unwrap().collapsed, "y sigue plegada");
+        m.fold_folder(folder, cx);
+    });
+    assert_eq!(list(&mut cx), "Fondo [Carpeta 1 3] ·Marco ·Cámara ·Juego");
+
+    main.update(&mut cx, |m, cx| m.move_to_folder(marco, None, cx));
+    assert_eq!(list(&mut cx), "Fondo Marco [Carpeta 1 2] ·Cámara ·Juego");
+
+    // Borrar la carpeta se lleva sus fuentes; desagruparla las deja.
+    main.update(&mut cx, |m, cx| {
+        m.focus_folder(folder, cx);
+        m.delete_folder(folder, cx);
+        assert_eq!(m.selected_folder(), None);
+    });
+    assert_eq!(list(&mut cx), "Fondo Marco");
+    main.update(&mut cx, |m, cx| {
+        m.undo(cx);
+        m.dissolve_folder(folder, cx);
+    });
+    assert_eq!(list(&mut cx), "Fondo Marco Cámara Juego");
+    main.update(&mut cx, |m, _| m.engine.shutdown());
 }

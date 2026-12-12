@@ -8,7 +8,7 @@
 //! El estado de reproducción de las cuentas atrás (en marcha, en pausa) es un
 //! control en directo, no una edición: ni crea pasos ni se rebobina al deshacer.
 
-use crate::config::{CountdownState, Scene, Source, SourceKind};
+use crate::config::{CountdownState, Folder, Scene, Source, SourceKind};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -26,11 +26,18 @@ fn source_eq(a: &Source, b: &Source) -> bool {
     }
 }
 
+/// Plegar una carpeta es cómo se mira la lista, no una edición.
+fn folder_eq(a: &Folder, b: &Folder) -> bool {
+    a.id == b.id && a.name == b.name && a.shown_before == b.shown_before && a.shown_before_vertical == b.shown_before_vertical
+}
+
 fn scene_eq(a: &Scene, b: &Scene) -> bool {
     a.id == b.id
         && a.name == b.name
         && a.sources.len() == b.sources.len()
         && a.sources.iter().zip(&b.sources).all(|(x, y)| source_eq(x, y))
+        && a.folders.len() == b.folders.len()
+        && a.folders.iter().zip(&b.folders).all(|(x, y)| folder_eq(x, y))
 }
 
 fn scenes_eq(a: &[Rc<Scene>], b: &[Scene]) -> bool {
@@ -51,6 +58,18 @@ pub fn keep_countdown_state(next: &mut [Scene], current: &[Scene]) {
             && let Some(state) = state_of(id)
         {
             c.state = state;
+        }
+    }
+}
+
+/// Conserva en `next` qué carpetas están plegadas ahora.
+pub fn keep_folding(next: &mut [Scene], current: &[Scene]) {
+    for scene in next {
+        let Some(now) = current.iter().find(|s| s.id == scene.id) else { continue };
+        for folder in &mut scene.folders {
+            if let Some(same) = now.folder(folder.id) {
+                folder.collapsed = same.collapsed;
+            }
         }
     }
 }

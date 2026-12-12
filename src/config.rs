@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod folders;
+pub use folders::{Folder, Row, Spot};
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 static NEXT_SAVE_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -1442,6 +1445,9 @@ pub struct Source {
     pub vertical: Option<Layout>,
     #[serde(default, skip_serializing_if = "Effects::is_default")]
     pub effects: Effects,
+    /// Carpeta de la lista de fuentes en la que está (ver [`Folder`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<u64>,
 }
 
 fn one() -> f32 {
@@ -1708,6 +1714,7 @@ impl Source {
             crop: Crop::default(),
             vertical: None,
             effects: Effects::default(),
+            folder: None,
         }
     }
 }
@@ -1718,24 +1725,15 @@ pub struct Scene {
     pub name: String,
     /// Orden de pintado: el primero queda al fondo.
     pub sources: Vec<Source>,
+    /// Carpetas para ordenar las fuentes en la lista; las de cada una van
+    /// seguidas en `sources`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<Folder>,
 }
 
 impl Scene {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { id: new_id(), name: name.into(), sources: Vec::new() }
-    }
-
-    /// Pone la fuente `id` en el sitio de `onto`: delante de ella si venía de
-    /// detrás y detrás si venía de delante. Devuelve si se ha movido.
-    pub fn move_source(&mut self, id: u64, onto: u64) -> bool {
-        let find = |id| self.sources.iter().position(|s| s.id == id);
-        let (Some(from), Some(to)) = (find(id), find(onto)) else { return false };
-        if from == to {
-            return false;
-        }
-        let source = self.sources.remove(from);
-        self.sources.insert(to, source);
-        true
+        Self { id: new_id(), name: name.into(), sources: Vec::new(), folders: Vec::new() }
     }
 
     /// La escena tal como se ve en `canvas` (ver [`Source::view`]).
@@ -1746,6 +1744,7 @@ impl Scene {
                 id: self.id,
                 name: self.name.clone(),
                 sources: self.sources.iter().map(|s| s.view(canvas)).collect(),
+                folders: self.folders.clone(),
             },
         }
     }
@@ -2083,7 +2082,7 @@ impl Config {
         let initial_max = self
             .scenes
             .iter()
-            .flat_map(|s| std::iter::once(s.id).chain(s.sources.iter().map(|x| x.id)))
+            .flat_map(|s| std::iter::once(s.id).chain(s.sources.iter().map(|x| x.id)).chain(s.folders.iter().map(|f| f.id)))
             .chain(self.destinations.iter().map(|d| d.id))
             .max()
             .unwrap_or(0);
@@ -2109,6 +2108,7 @@ impl Config {
             }
         }
         for scene in &mut self.scenes {
+            scene.normalize_folders();
             if scene.id == 0 || !seen_ids.insert(scene.id) {
                 scene.id = new_id();
                 seen_ids.insert(scene.id);
@@ -2492,13 +2492,13 @@ mod tests {
             .collect();
         let order = |scene: &Scene| scene.sources.iter().map(|s| s.id).collect::<Vec<_>>();
         // De detrás hacia delante: queda justo delante de la de destino.
-        assert!(scene.move_source(1, 3));
+        assert!(scene.drop_source(1, Spot::Source(3)));
         assert_eq!(order(&scene), [2, 3, 1, 4]);
         // De delante hacia detrás: queda justo detrás.
-        assert!(scene.move_source(4, 2));
+        assert!(scene.drop_source(4, Spot::Source(2)));
         assert_eq!(order(&scene), [4, 2, 3, 1]);
-        assert!(!scene.move_source(3, 3));
-        assert!(!scene.move_source(9, 3));
+        assert!(!scene.drop_source(3, Spot::Source(3)));
+        assert!(!scene.drop_source(9, Spot::Source(3)));
         assert_eq!(order(&scene), [4, 2, 3, 1]);
     }
 
