@@ -469,6 +469,18 @@ mod tests {
         assert!((1..=17).contains(&frames), "{frames} imágenes en medio segundo");
         assert!(!session.is_closed());
         assert!(!target_exists(Target::WindowCopy(0)));
+        // Lo que tarda cada copia (marca el ritmo máximo que puede dar).
+        let mut copier = crate::window_copy::Copier::new(HWND(window.id as usize as *mut _));
+        let mut times: Vec<f32> = (0..30)
+            .filter_map(|_| {
+                let begin = std::time::Instant::now();
+                copier.capture(true).map(|_| begin.elapsed().as_secs_f32() * 1000.0)
+            })
+            .collect();
+        times.sort_by(f32::total_cmp);
+        if let (Some(best), Some(worst)) = (times.first(), times.last()) {
+            eprintln!("cada copia: {best:.1}-{worst:.1} ms (mediana {:.1})", times[times.len() / 2]);
+        }
         eprintln!("¿este Windows captura sin borde? {}", can_hide_border());
     }
 
