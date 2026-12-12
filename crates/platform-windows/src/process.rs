@@ -94,17 +94,58 @@ pub fn roots_named(processes: &[Running], name: &str) -> Vec<u32> {
 /// Nombre del ejecutable del navegador de WebView2.
 pub const WEBVIEW_BROWSER: &str = "msedgewebview2";
 
-/// Los procesos con los que se captura el sonido de la aplicación `name`: sus
-/// raíces (ver `roots_named`) y los navegadores WebView2 que haya lanzado, cuyo
-/// sonido no llega con el de quien los lanza.
+/// ¿Son del mismo programa un proceso y el que lo lanzó? Se decide por cómo
+/// empiezan sus nombres: a «LeagueClientUx» y a «League of Legends» los lanza
+/// «LeagueClient». Un juego abierto desde su tienda, con otro nombre, no lo es.
+fn same_program(child: &str, parent: &str) -> bool {
+    let letters = |name: &str| -> Vec<char> { name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
+    let (child, parent) = (letters(child), letters(parent));
+    let common = child.iter().zip(&parent).take_while(|(a, b)| a == b).count();
+    common >= 6 && common * 2 >= child.len().min(parent.len())
+}
+
+/// El proceso con el que arranca el programa de `pid`: sube por quienes lo
+/// lanzaron mientras sean del mismo programa. Su sonido trae el de todos los
+/// que ha lanzado (el cliente de un juego y la partida).
+pub fn program_root(processes: &[Running], pid: u32) -> u32 {
+    let find = |pid: u32| processes.iter().find(|p| p.pid == pid);
+    let mut current = pid;
+    // El tope evita dar vueltas si el sistema ha reutilizado un identificador.
+    for _ in 0..16 {
+        let Some(process) = find(current) else { break };
+        match find(process.parent) {
+            Some(parent) if parent.pid != process.pid && same_program(&process.name, &parent.name) => current = parent.pid,
+            _ => break,
+        }
+    }
+    current
+}
+
+/// El nombre del programa al que pertenece la aplicación `name`: el del
+/// proceso con el que arranca (ver `program_root`). `None` si no está abierta.
+pub fn program_name(processes: &[Running], name: &str) -> Option<String> {
+    let root = program_root(processes, *roots_named(processes, name).first()?);
+    processes.iter().find(|p| p.pid == root).map(|p| p.name.clone())
+}
+
+/// Los procesos con los que se captura el sonido de la aplicación `name`: con
+/// los que arranca su programa (ver `roots_named` y `program_root`) y los
+/// navegadores WebView2 que haya lanzado, cuyo sonido no llega con el de
+/// quien los lanza.
 pub fn sound_roots(processes: &[Running], name: &str) -> Vec<u32> {
-    let mut roots = roots_named(processes, name);
+    let mut roots: Vec<u32> = Vec::new();
+    for pid in roots_named(processes, name) {
+        let root = program_root(processes, pid);
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
     if name.eq_ignore_ascii_case(WEBVIEW_BROWSER) {
         return roots;
     }
     let hosted = processes.iter().filter(|p| {
         p.name.eq_ignore_ascii_case(WEBVIEW_BROWSER)
-            && processes.iter().any(|host| host.pid == p.parent && host.name.eq_ignore_ascii_case(name))
+            && processes.iter().any(|host| host.pid == p.parent && roots.contains(&program_root(processes, host.pid)))
     });
     let hosted: Vec<u32> = hosted.map(|p| p.pid).filter(|pid| !roots.contains(pid)).collect();
     roots.extend(hosted);
@@ -324,6 +365,43 @@ mod process_list_tests {
         let list = [p(50, 10, "Notas"), p(51, 50, "msedgewebview2"), p(52, 51, "msedgewebview2"), p(60, 10, "msedgewebview2")];
         assert_eq!(sound_roots(&list, "notas"), vec![50, 51]);
         assert_eq!(sound_roots(&list, "msedgewebview2"), vec![51, 60]);
+    }
+
+    #[test]
+    fn a_game_and_its_client_are_one_program() {
+        let p = |pid, parent, name: &str| Running { pid, parent, name: name.into() };
+        // Como arranca League of Legends: el lanzador de Riot abre el cliente,
+        // y éste su ventana y la partida.
+        let list = [
+            p(10, 1, "explorer"),
+            p(20, 10, "RiotClientServices"),
+            p(30, 20, "LeagueClient"),
+            p(31, 30, "LeagueClientUx"),
+            p(32, 31, "LeagueClientUxRender"),
+            p(33, 31, "LeagueClientUxRender"),
+            p(34, 31, "msedgewebview2"),
+            p(40, 30, "League of Legends"),
+            p(50, 10, "steam"),
+            p(51, 50, "steamwebhelper"),
+            p(52, 50, "hl2"),
+            p(60, 20, "VALORANT"),
+            p(61, 60, "VALORANT-Win64-Shipping"),
+        ];
+        // Con cualquiera de sus nombres se captura el cliente entero, partida incluida.
+        for name in ["League of Legends", "LeagueClientUx", "leagueclientuxrender", "LeagueClient"] {
+            assert_eq!(sound_roots(&list, name), vec![30, 34], "{name}");
+            assert_eq!(program_name(&list, name).as_deref(), Some("LeagueClient"), "{name}");
+        }
+        assert_eq!(sound_roots(&list, "VALORANT-Win64-Shipping"), vec![60]);
+        // El lanzador es otro programa, y un juego no es su tienda.
+        assert_eq!(sound_roots(&list, "RiotClientServices"), vec![20]);
+        assert_eq!(sound_roots(&list, "hl2"), vec![52]);
+        assert_eq!(sound_roots(&list, "steamwebhelper"), vec![51]);
+        assert_eq!(program_name(&list, "hl2").as_deref(), Some("hl2"));
+        assert_eq!(program_name(&list, "cerrada"), None);
+        // Un identificador reutilizado que cierra un círculo no cuelga la búsqueda.
+        let circle = [p(1, 2, "programa-uno"), p(2, 1, "programa-dos")];
+        assert!([1, 2].contains(&program_root(&circle, 1)));
     }
 }
 

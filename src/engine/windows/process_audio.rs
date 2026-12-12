@@ -159,26 +159,70 @@ fn watch(label: &str, stop: &AtomicBool, shared: &Shared, mixer: &Weak<Mixer>, p
     }
 }
 
-/// Aplicaciones cuyo sonido se puede capturar: primero las que tienen una
-/// salida de sonido abierta, luego las demás con ventana. Sin repetir.
-pub fn audio_apps() -> Vec<String> {
-    let running = platform::process::running();
-    let sounding = platform::audio::processes_with_sound();
-    let mut apps: Vec<String> = Vec::new();
-    let mut add = |name: &str| {
-        let own = name.eq_ignore_ascii_case("kebilive") || name.eq_ignore_ascii_case("msedgewebview2");
-        if !name.is_empty() && !own && !apps.iter().any(|known| known.eq_ignore_ascii_case(name)) {
-            apps.push(name.to_string());
-        }
-    };
-    let mut with_sound: Vec<&str> =
-        running.iter().filter(|p| sounding.contains(&p.pid)).map(|p| p.name.as_str()).collect();
+/// Un programa cuyo sonido se puede añadir al mezclador.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AudioApp {
+    /// El ejecutable con el que arranca: con él se captura el programa entero.
+    pub app: String,
+    /// Otros nombres con los que se le ve (la partida, la ventana del cliente).
+    pub also: Vec<String>,
+}
+
+impl AudioApp {
+    /// «LeagueClient (League of Legends, LeagueClientUx)».
+    pub fn label(&self) -> String {
+        if self.also.is_empty() { self.app.clone() } else { format!("{} ({})", self.app, self.also.join(", ")) }
+    }
+
+    /// ¿Es de este programa el canal guardado como `name`?
+    pub fn is(&self, name: &str) -> bool {
+        self.app.eq_ignore_ascii_case(name) || self.also.iter().any(|other| other.eq_ignore_ascii_case(name))
+    }
+}
+
+/// Programas cuyo sonido se puede capturar: primero los que tienen una
+/// salida de sonido abierta, luego los demás con ventana. Sin repetir.
+pub fn audio_apps() -> Vec<AudioApp> {
+    let windows: Vec<String> = platform::capture::windows().into_iter().map(|w| w.app).collect();
+    group_apps(&platform::process::running(), &platform::audio::processes_with_sound(), &windows)
+}
+
+/// Agrupa por programa (ver `platform::process::program_root`) las
+/// aplicaciones que suenan (`sounding`) y las que tienen ventana (`windows`).
+fn group_apps(running: &[platform::process::Running], sounding: &[u32], windows: &[String]) -> Vec<AudioApp> {
+    let own = |name: &str| name.is_empty() || name.eq_ignore_ascii_case("kebilive") || name.eq_ignore_ascii_case("msedgewebview2");
+    let mut with_sound: Vec<&str> = running.iter().filter(|p| sounding.contains(&p.pid)).map(|p| p.name.as_str()).collect();
     with_sound.sort_by_key(|name| name.to_lowercase());
-    with_sound.into_iter().for_each(&mut add);
-    let mut with_window: Vec<String> = platform::capture::windows().into_iter().map(|w| w.app).collect();
+    let mut with_window: Vec<&str> = windows.iter().map(String::as_str).collect();
     with_window.sort_by_key(|name| name.to_lowercase());
-    with_window.iter().for_each(|name| add(name));
+    let mut apps: Vec<AudioApp> = Vec::new();
+    for name in with_sound.into_iter().chain(with_window) {
+        let program = platform::process::program_name(running, name).unwrap_or_else(|| name.to_string());
+        if own(name) || own(&program) {
+            continue;
+        }
+        match apps.iter_mut().find(|known| known.app.eq_ignore_ascii_case(&program)) {
+            Some(known) if known.is(name) => {}
+            Some(known) => known.also.push(name.to_string()),
+            None => {
+                let also = if program.eq_ignore_ascii_case(name) { Vec::new() } else { vec![name.to_string()] };
+                apps.push(AudioApp { app: program, also });
+            }
+        }
+    }
     apps
+}
+
+/// Los procesos con los que se captura el canal de `name`, sin los que ya
+/// captura un canal anterior (`earlier`): dos canales del mismo programa (el
+/// cliente y la partida, guardados aparte) sonarían dos veces.
+pub fn own_roots(running: &[platform::process::Running], name: &str, earlier: &[String]) -> Vec<u32> {
+    let mut roots = platform::process::sound_roots(running, name);
+    for other in earlier {
+        let taken = platform::process::sound_roots(running, other);
+        roots.retain(|pid| !taken.contains(pid));
+    }
+    roots
 }
 
 #[cfg(test)]
@@ -203,14 +247,68 @@ mod tests {
         eprintln!("aplicaciones: {apps:?}");
         let running = platform::process::running();
         let sounding = platform::audio::processes_with_sound();
-        for app in apps.iter().filter(|app| running.iter().any(|p| sounding.contains(&p.pid) && p.name.eq_ignore_ascii_case(app))) {
-            let roots = platform::process::sound_roots(&running, app);
-            let name = app.clone();
-            let channel = ProcessAudio::start(app.clone(), &mixer, move || platform::process::sound_roots(&platform::process::running(), &name));
+        let _ = sounding;
+        for app in &apps {
+            let roots = platform::process::sound_roots(&running, &app.app);
+            let name = app.app.clone();
+            let channel = ProcessAudio::start(name.clone(), &mixer, move || platform::process::sound_roots(&platform::process::running(), &name));
             std::thread::sleep(Duration::from_millis(2500));
-            eprintln!("{app}: raíces {roots:?}, abierta {}, pico {:?}", channel.is_open(), channel.take_peak());
+            eprintln!("{}: raíces {roots:?}, abierta {}, pico {:?}", app.label(), channel.is_open(), channel.take_peak());
         }
         mixer.shutdown();
+    }
+
+    /// Diagnóstico manual: qué nivel llega a la vez de cada proceso de
+    /// `KEBILIVE_PROBE_PIDS` (separados por comas), cada uno con sus hijos.
+    #[test]
+    #[ignore = "escucha los procesos que se le digan"]
+    fn probe_processes_at_once() {
+        let pids: Vec<u32> =
+            std::env::var("KEBILIVE_PROBE_PIDS").unwrap_or_default().split(',').filter_map(|pid| pid.trim().parse().ok()).collect();
+        let mixer = Mixer::start();
+        let channels: Vec<(u32, ProcessAudio)> =
+            pids.iter().map(|&pid| (pid, ProcessAudio::start(pid.to_string(), &mixer, move || vec![pid]))).collect();
+        std::thread::sleep(Duration::from_millis(1500));
+        for (_, channel) in &channels {
+            let _ = channel.take_peak();
+        }
+        for round in 0..4 {
+            std::thread::sleep(Duration::from_millis(1000));
+            let peaks: Vec<String> =
+                channels.iter().map(|(pid, channel)| format!("{pid}: {} {:.4}", channel.is_open(), channel.take_peak().0)).collect();
+            eprintln!("ronda {round}: {}", peaks.join(" | "));
+        }
+        drop(channels);
+        mixer.shutdown();
+    }
+
+    #[test]
+    fn the_list_offers_a_game_and_its_client_as_one_program() {
+        let p = |pid, parent, name: &str| platform::process::Running { pid, parent, name: name.into() };
+        let running = [
+            p(10, 1, "explorer"),
+            p(30, 10, "LeagueClient"),
+            p(31, 30, "LeagueClientUx"),
+            p(32, 31, "LeagueClientUxRender"),
+            p(40, 30, "League of Legends"),
+            p(50, 10, "Spotify"),
+            p(51, 50, "Spotify"),
+            p(60, 10, "KebiLive"),
+            p(61, 60, "msedgewebview2"),
+            p(70, 10, "notepad"),
+        ];
+        let windows = ["notepad".to_string(), "LeagueClientUx".into(), "KebiLive".into(), "cerrada".into()];
+        // Suenan la partida y Spotify (un proceso hijo); el cliente sólo tiene ventana.
+        let apps = group_apps(&running, &[40, 51, 61], &windows);
+        let labels: Vec<String> = apps.iter().map(AudioApp::label).collect();
+        assert_eq!(labels, ["LeagueClient (League of Legends, LeagueClientUx)", "Spotify", "cerrada", "notepad"]);
+        // Un canal guardado con cualquiera de sus nombres es de ese programa.
+        assert!(apps[0].is("leagueclient") && apps[0].is("League of Legends") && !apps[0].is("Spotify"));
+
+        // Guardados aparte, el segundo no repite lo que ya trae el primero.
+        assert_eq!(own_roots(&running, "League of Legends", &[]), [30]);
+        assert_eq!(own_roots(&running, "LeagueClientUx", &["League of Legends".into()]), [] as [u32; 0]);
+        assert_eq!(own_roots(&running, "Spotify", &["League of Legends".into()]), [50]);
     }
 
     #[test]

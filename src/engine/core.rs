@@ -403,6 +403,9 @@ struct AppChannels {
     web: Option<Arc<ProcessAudio>>,
     /// Id del canal, aplicación y su captura.
     apps: Vec<(u64, String, Arc<ProcessAudio>)>,
+    /// Las aplicaciones de los canales, en su orden: cada uno deja a los
+    /// anteriores lo que ya capturan (ver `process_audio::own_roots`).
+    order: Arc<Mutex<Vec<String>>>,
 }
 
 #[derive(Clone)]
@@ -833,6 +836,7 @@ impl Engine {
             web.set_volume(audio.web_volume);
             web.set_muted(audio.web_muted);
         }
+        *channels.order.lock() = audio.apps.iter().map(|app| app.app.clone()).collect();
         let wanted = |id: u64, app: &str| separate && audio.apps.iter().any(|a| a.id == id && a.app == app);
         let (keep, gone): (Vec<_>, Vec<_>) =
             std::mem::take(&mut channels.apps).into_iter().partition(|(id, app, _)| wanted(*id, app));
@@ -842,8 +846,12 @@ impl Engine {
             let channel = match channels.apps.iter().find(|(id, ..)| *id == app.id) {
                 Some((_, _, channel)) => channel.clone(),
                 None => {
-                    let name = app.app.clone();
-                    let roots = move || platform::process::sound_roots(&platform::process::running(), &name);
+                    let (name, order) = (app.app.clone(), channels.order.clone());
+                    let roots = move || {
+                        let earlier: Vec<String> =
+                            order.lock().iter().take_while(|other| !other.eq_ignore_ascii_case(&name)).cloned().collect();
+                        super::process_audio::own_roots(&platform::process::running(), &name, &earlier)
+                    };
                     let channel = Arc::new(ProcessAudio::start(format!("«{}»", app.app), mixer, roots));
                     channels.apps.push((app.id, app.app.clone(), channel.clone()));
                     channel

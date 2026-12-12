@@ -163,8 +163,8 @@ pub struct MainView {
     /// Un deslizador por canal de aplicación (`AppAudio::id`).
     app_sliders: Vec<(u64, Entity<SliderState>, Subscription)>,
     /// Aplicaciones que se pueden añadir al mezclador (se leen en segundo plano).
-    pub audio_apps: Vec<String>,
-    app_probe: std::sync::Arc<parking_lot::Mutex<Option<Vec<String>>>>,
+    pub audio_apps: Vec<crate::engine::process_audio::AudioApp>,
+    app_probe: std::sync::Arc<parking_lot::Mutex<Option<Vec<crate::engine::process_audio::AudioApp>>>>,
     app_probe_at: Option<Instant>,
     history: History,
     /// Pantallas conectadas en la última comprobación (`sync_displays`).
@@ -4293,7 +4293,8 @@ impl Dock {
                        icons: (Icon, Icon),
                        toggle: Change,
                        enable: Change,
-                       remove: Option<Change>| {
+                       // Botón al final de la fila: su icono, lo que dice y lo que hace.
+                       remove: Option<(Icon, &'static str, Change)>| {
             let db = if volume <= 0.001 { "-∞ dB".to_string() } else { format!("{:+.1} dB", 20. * volume.log10()) };
             let state = if !enabled {
                 tr("desactivado", "disabled")
@@ -4370,12 +4371,12 @@ impl Dock {
                                 })),
                         )
                         .child(div().flex_1().children(slider.map(|slider| Slider::new(slider).disabled(!enabled))))
-                        .children(remove.map(|remove| {
+                        .children(remove.map(|(icon, tip, remove)| {
                             Button::new(part("remove"))
                                 .ghost()
                                 .xsmall()
-                                .icon(IconName::Close)
-                                .tooltip(tr("Quitar del mezclador", "Remove from the mixer"))
+                                .icon(icon)
+                                .tooltip(tip)
                                 .on_click(on(main, move |m, _: &ClickEvent, _, cx| {
                                     remove(m);
                                     m.audio_changed(cx);
@@ -4388,6 +4389,8 @@ impl Dock {
         };
         let divider = || div().h(px(1.)).mx_3().bg(theme.border);
         let speaker = || (AppIcon::Volume.icon(), AppIcon::VolumeOff.icon());
+        // Apagar un canal fijo: deja de capturarse (silenciarlo sólo lo calla).
+        let turn_off = |tip: &'static str, off: fn(&mut MainView)| -> (Icon, &'static str, Change) { (AppIcon::Power.icon(), tip, Rc::new(off)) };
         // Con el audio del sistema sonando, páginas y aplicaciones ya van en él.
         let paused = (!audio.separate_channels()).then(|| tr("va en el audio del sistema", "in system audio"));
         let mut body = v_flex()
@@ -4409,7 +4412,7 @@ impl Dock {
                 (Icon::new(IconName::Mic), AppIcon::MicOff.icon()),
                 Rc::new(|m| m.config.audio.mic_muted = !m.config.audio.mic_muted),
                 Rc::new(|m| m.config.audio.mic_enabled = true),
-                None,
+                audio.mic_enabled.then(|| turn_off(tr("Desactivar el micrófono", "Turn the microphone off"), |m| m.config.audio.mic_enabled = false)),
             ))
             .child(divider())
             .child(channel(
@@ -4428,7 +4431,9 @@ impl Dock {
                 speaker(),
                 Rc::new(|m| m.config.audio.system_muted = !m.config.audio.system_muted),
                 Rc::new(|m| m.config.audio.system_enabled = true),
-                None,
+                audio.system_enabled.then(|| {
+                    turn_off(tr("Desactivar el audio del sistema", "Turn system audio off"), |m| m.config.audio.system_enabled = false)
+                }),
             ));
         // El canal de las páginas sólo aparece si hay alguna fuente de navegador.
         if m.config.scenes.iter().flat_map(|scene| &scene.sources).any(|source| matches!(source.kind, SourceKind::Browser(_))) {
@@ -4447,7 +4452,9 @@ impl Dock {
                 speaker(),
                 Rc::new(|m| m.config.audio.web_muted = !m.config.audio.web_muted),
                 Rc::new(|m| m.config.audio.web_enabled = true),
-                None,
+                audio.web_enabled.then(|| {
+                    turn_off(tr("Desactivar el sonido de las páginas", "Turn web page sound off"), |m| m.config.audio.web_enabled = false)
+                }),
             ));
         }
         for (ix, app) in audio.apps.iter().enumerate() {
@@ -4473,7 +4480,11 @@ impl Dock {
                     }
                 }),
                 Rc::new(|_| {}),
-                Some(Rc::new(move |m| m.config.audio.apps.retain(|app| app.id != id))),
+                Some((
+                    Icon::new(IconName::Close),
+                    tr("Quitar del mezclador", "Remove from the mixer"),
+                    Rc::new(move |m| m.config.audio.apps.retain(|app| app.id != id)),
+                )),
             ));
         }
         let body = body.child(divider()).child(
@@ -4500,13 +4511,14 @@ impl Dock {
                 }
                 for app in apps {
                     let weak = weak.clone();
-                    let checked = added.iter().any(|known| known.app.eq_ignore_ascii_case(&app));
-                    menu = menu.item(PopupMenuItem::new(app.clone()).checked(checked).on_click(move |_, _, cx| {
+                    // Con cualquiera de sus nombres: un canal de antes puede ser el de la partida.
+                    let checked = added.iter().any(|known| app.is(&known.app));
+                    menu = menu.item(PopupMenuItem::new(app.label()).checked(checked).on_click(move |_, _, cx| {
                         weak.update(cx, |m, cx| {
                             if checked {
-                                m.config.audio.apps.retain(|known| !known.app.eq_ignore_ascii_case(&app));
+                                m.config.audio.apps.retain(|known| !app.is(&known.app));
                             } else {
-                                m.config.audio.add_app(&app);
+                                m.config.audio.add_app(&app.app);
                             }
                             m.audio_changed(cx);
                         })
