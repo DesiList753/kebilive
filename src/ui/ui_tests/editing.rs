@@ -492,3 +492,47 @@ fn scenes_follow_a_program_opening_and_closing(cx: &mut TestAppContext) {
         m.engine.shutdown();
     });
 }
+
+#[gpui_kit::test]
+fn the_instant_replay_is_optional_and_saves_from_the_controls(cx: &mut TestAppContext) {
+    let mut config = test_config();
+    config.output.record_dir = Config::path().parent().unwrap().join("replay").to_string_lossy().into_owned();
+    let (handle, shell) = super::open_shell(cx, config);
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let mut cx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    let shown = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(frame);
+        cx.debug_bounds("save-replay").is_some()
+    };
+    // Apagada (lo normal) no hay botón, y pedirla con un atajo sólo avisa.
+    assert!(!shown(&mut cx));
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.run_action(MouseAction::SaveReplay, window, cx)));
+    cx.run_until_parked();
+
+    main.update(&mut cx, |m, cx| {
+        m.set_replay(Some(true), None, cx);
+        assert_eq!(m.config.output.replay_secs(), Some(30));
+        m.set_replay(None, Some(120), cx);
+        assert_eq!(m.config.output.replay_secs(), Some(120));
+    });
+    assert!(shown(&mut cx));
+    // Sin emitir ni grabar no hay nada guardado: avisa y no crea ningún archivo.
+    cx.update(|window, cx| main.update(cx, |m, cx| m.save_replay(window, cx)));
+    cx.run_until_parked();
+    let dir = main.read_with(&cx, |m, _| m.config.output.record_dir.clone());
+    assert!(std::fs::read_dir(&dir).map_or(true, |mut files| files.next().is_none()));
+    // Ajustes → Grabación la enseña.
+    cx.update(|window, cx| {
+        main.update(cx, |m, cx| settings::open_tab(m, 4, window, cx));
+        frame(window, cx);
+        assert!(window.has_active_dialog(cx));
+        window.close_dialog(cx);
+    });
+    main.update(&mut cx, |m, cx| {
+        m.set_replay(Some(false), None, cx);
+        assert_eq!(m.config.output.replay_secs(), None);
+        assert_eq!(m.config.output.replay_seconds, 120, "apagarla no olvida la duración");
+    });
+    assert!(!shown(&mut cx));
+    main.update(&mut cx, |m, _| m.engine.shutdown());
+}

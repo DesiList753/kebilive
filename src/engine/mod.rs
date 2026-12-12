@@ -7,6 +7,7 @@ pub mod flv;
 pub mod gpu;
 pub mod output;
 pub mod recorder;
+pub mod replay;
 pub mod rtmp;
 pub mod sys;
 pub mod voice;

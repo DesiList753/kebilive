@@ -212,6 +212,8 @@ pub struct MainView {
     pub key_learning: bool,
     /// Atajos que Windows no ha dejado registrar: los tiene otra app.
     pub keys_rejected: Vec<(u8, u32)>,
+    /// Avisos para enseñar junto al reloj: los recoge `Shell`.
+    pub tray_notices: Vec<String>,
     /// Escenas automáticas: lo último que se vio de sus programas (ver `programs_seen`).
     auto_seen: Option<(Vec<String>, Vec<String>)>,
     /// Lo que se acaba de ver, que llega de segundo plano en el siguiente tick.
@@ -353,6 +355,7 @@ impl MainView {
             mouse_learning: false,
             key_learning: false,
             keys_rejected: Vec::new(),
+            tray_notices: Vec::new(),
             auto_seen: None,
             auto_probe: Default::default(),
             scene_now: active_scene,
@@ -361,6 +364,7 @@ impl MainView {
         };
         this.engine.set_preview_canvases(this.shown_canvases());
         this.sync_app_sliders(cx);
+        this.engine.set_replay(this.config.output.replay_secs());
         this.apply_mouse_buttons(cx);
         let rule = this.alert_rule();
         this.chat.update(cx, |c, cx| c.set_alert_rule(rule, cx));
@@ -1022,7 +1026,7 @@ impl MainView {
                 }
             }
             // Necesitan la ventana: las hace `Shell::run_action`.
-            MouseAction::ToggleStream | MouseAction::ToggleRecord | MouseAction::ToggleWindow => {}
+            MouseAction::ToggleStream | MouseAction::ToggleRecord | MouseAction::ToggleWindow | MouseAction::SaveReplay => {}
         }
     }
 
@@ -1832,6 +1836,64 @@ impl MainView {
         cx.notify();
     }
 
+    // ----- repetición instantánea -----
+
+    /// Ajustes → Grabación: recordar (o no) los últimos segundos, y cuántos.
+    pub fn set_replay(&mut self, on: Option<bool>, seconds: Option<u32>, cx: &mut Context<Self>) {
+        let output = &mut self.config.output;
+        output.replay = on.unwrap_or(output.replay);
+        output.replay_seconds = seconds.unwrap_or(output.replay_seconds);
+        self.engine.set_replay(output.replay_secs());
+        self.settings_changed(cx);
+    }
+
+    /// Guarda en la carpeta de grabaciones lo que recuerda la repetición
+    /// instantánea. El archivo se escribe en segundo plano.
+    pub fn save_replay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.config.output.replay {
+            let off = tr(
+                "La repetición instantánea está apagada: actívala en Ajustes → Grabación.",
+                "Instant replay is off: turn it on in Settings → Recording.",
+            );
+            self.replay_saved(Err(off.into()), window, cx);
+            return;
+        }
+        let (engine, dir) = (self.engine.clone(), self.config.output.record_dir.clone());
+        let saving = cx.background_spawn(async move { engine.save_replay(&dir).map_err(|error| format!("{error:#}")) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = saving.await;
+            this.update_in(cx, |m, window, cx| m.replay_saved(result, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Cuenta cómo acabó `save_replay`: en la ventana y, si no está delante
+    /// (se pidió con un atajo desde un juego), junto al reloj.
+    fn replay_saved(&mut self, result: Result<std::path::PathBuf, String>, window: &mut Window, cx: &mut Context<Self>) {
+        let seen = window.is_window_active();
+        let (notification, notice) = match result {
+            Ok(path) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                let notice = trf!("Repetición guardada: {name}", "Replay saved: {name}");
+                let notification = Notification::success(name)
+                    .title(tr("Repetición guardada", "Replay saved"))
+                    .on_click(move |_, _, cx| cx.reveal_path(&path));
+                (notification, notice)
+            }
+            Err(error) => {
+                let notice = trf!("No se guardó la repetición. {error}", "The replay wasn't saved. {error}");
+                let notification =
+                    Notification::error(error).title(tr("No se pudo guardar la repetición", "Couldn't save the replay"));
+                (notification, notice)
+            }
+        };
+        window.push_notification(notification, cx);
+        if !seen && !self.config.ui.quiet_hotkeys {
+            self.tray_notices.push(notice);
+            cx.notify();
+        }
+    }
+
     /// Simula un arrastre completo en el preview (coordenadas de lienzo).
     #[cfg(test)]
     pub fn test_drag(&mut self, from: (f32, f32), to: (f32, f32), free: bool, cx: &mut Context<Self>) {
@@ -2114,6 +2176,7 @@ impl Shell {
             cx.observe(&main, |this: &mut Self, main, cx| {
                 this.sync_tray(cx);
                 this.sync_hotkeys(cx);
+                this.tell_notices(cx);
                 let show = chat_panel_visible(&main, cx);
                 if show != this.show_chat {
                     this.show_chat = show;
@@ -2276,6 +2339,19 @@ impl Shell {
         }
     }
 
+    /// Enseña junto al reloj los avisos que ha dejado `MainView`.
+    fn tell_notices(&mut self, cx: &mut Context<Self>) {
+        if self.main.read(cx).tray_notices.is_empty() {
+            return;
+        }
+        let notices = self.main.update(cx, |m, _| std::mem::take(&mut m.tray_notices));
+        if let Some(tray) = &self.tray {
+            for notice in &notices {
+                tray.notify("KebiLive", notice);
+            }
+        }
+    }
+
     /// Pide a Windows los atajos asignados (no hace nada si ya los tiene).
     fn sync_hotkeys(&mut self, cx: &mut Context<Self>) {
         let Some(hotkeys) = &self.hotkeys else { return };
@@ -2321,6 +2397,7 @@ impl Shell {
                 }
                 return;
             }
+            MouseAction::SaveReplay => return self.main.update(cx, |m, cx| m.save_replay(window, cx)),
             MouseAction::ToggleStream => true,
             MouseAction::ToggleRecord => false,
             other => return self.main.update(cx, |m, cx| m.run_mouse_action(other, cx)),
@@ -5061,6 +5138,21 @@ impl Dock {
                 body.child(div().w_full().debug_selector(|| "resync-stream".into()).child(resync))
             })
             .child(record)
+            .when(m.config.output.replay, |body| {
+                let seconds = m.config.output.replay_seconds;
+                let replay = Button::new("save-replay")
+                    .w_full()
+                    .small()
+                    .outline()
+                    .label(tr("Guardar repetición", "Save replay"))
+                    .tooltip(trf!(
+                        "Guarda como vídeo los últimos {seconds} s de lo que emites o grabas",
+                        "Saves the last {seconds} s of what you stream or record as a video"
+                    ))
+                    .disabled(!(streaming || recording))
+                    .on_click(on(main, |m, _: &ClickEvent, window, cx| m.save_replay(window, cx)));
+                body.child(div().w_full().debug_selector(|| "save-replay".into()).child(replay))
+            })
             .child(div().w_full().debug_selector(|| "transition".into()).child(transition_menu))
             .child(div().flex_1())
             .child(div().w_full().text_center().text_xs().text_color(theme.muted_foreground).child(summary))

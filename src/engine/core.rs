@@ -44,6 +44,8 @@ struct Hub {
     headers: Mutex<Headers>,
     broadcaster: RwLock<Option<Broadcaster>>,
     recorder: RwLock<Option<Recorder>>,
+    /// La repetición instantánea, en el lienzo principal.
+    replay: Option<super::replay::Feed>,
 }
 
 impl Hub {
@@ -73,6 +75,9 @@ impl Hub {
         }
         if let Some(r) = self.recorder.read().as_ref() {
             r.push(pkt);
+        }
+        if let Some(replay) = &self.replay {
+            replay.push(pkt, || self.headers.lock().video.iter().find(|header| header.track == 0).cloned());
         }
     }
 
@@ -380,6 +385,8 @@ struct Inner {
     record_started: Mutex<Option<Instant>>,
     last_record_path: Mutex<Option<PathBuf>>,
     last_record_error: Mutex<Arc<Mutex<Option<String>>>>,
+    /// Repetición instantánea: los últimos segundos de lo emitido o grabado.
+    replay: Arc<super::replay::Replay>,
     render_fps_x100: AtomicU32,
     frames_lagged: AtomicU64,
     running: AtomicBool,
@@ -602,6 +609,7 @@ impl Engine {
             record_started: Mutex::new(None),
             last_record_path: Mutex::new(None),
             last_record_error: Default::default(),
+            replay: Default::default(),
             render_fps_x100: AtomicU32::new(0),
             frames_lagged: AtomicU64::new(0),
             running: AtomicBool::new(true),
@@ -1048,7 +1056,8 @@ impl Engine {
             audio_kbps: out.audio_bitrate_kbps,
             hevc: kind.is_hevc(),
         };
-        let hub = Arc::new(Hub::default());
+        let replay = (canvas == Canvas::Main).then(|| self.inner.replay.feed(info.stream_info()));
+        let hub = Arc::new(Hub { replay, ..Hub::default() });
         hub.push(&flv::metadata_packet(&info.stream_info()));
         let encoder_cfg = VideoEncoderConfig {
             width,
@@ -1125,7 +1134,7 @@ impl Engine {
             audio_kbps: out.audio_bitrate_kbps,
             hevc: kind.is_hevc(),
         };
-        let hub = Arc::new(Hub::default());
+        let hub = Arc::new(Hub { replay: Some(self.inner.replay.feed(info.stream_info())), ..Hub::default() });
         hub.push(&flv::metadata_packet(&info.stream_info()));
         let encoder_cfg = VideoEncoderConfig {
             width: video.width,
@@ -1429,6 +1438,34 @@ impl Engine {
         self.end_idle_pipelines();
         self.inner.sync_captures();
         path
+    }
+
+    // ----- repetición instantánea -----
+
+    /// Segundos que recuerda la repetición instantánea mientras se emite o se
+    /// graba. `None`: apagada (y suelta lo que tuviera).
+    pub fn set_replay(&self, seconds: Option<u32>) {
+        self.inner.replay.set_seconds(seconds);
+    }
+
+    /// Segundos que la repetición tiene guardados ahora mismo.
+    #[cfg(test)]
+    pub fn replay_secs(&self) -> u32 {
+        self.inner.replay.held_secs()
+    }
+
+    /// Guarda en `dir` lo que recuerda la repetición, como un MP4. Escribe el
+    /// archivo entero antes de volver: no se llama desde el hilo de la interfaz.
+    pub fn save_replay(&self, dir: &str) -> Result<PathBuf> {
+        let Some((info, packets)) = self.inner.replay.snapshot() else {
+            bail!(tr(
+                "Todavía no hay nada que guardar: la repetición se llena mientras emites o grabas",
+                "Nothing to save yet: the replay fills up while you stream or record"
+            ));
+        };
+        let path = super::recorder::write_clip(dir, tr("Repetición", "Replay"), &info, &packets)?;
+        log::info!("Repetición guardada: {}", path.display());
+        Ok(path)
     }
 
     /// Picos de audio desde la última lectura (para los vúmetros).
@@ -2913,4 +2950,42 @@ fn app_channels_follow_the_audio_settings() {
     assert_eq!(channels(&engine), (true, vec![(other, "otra".to_string())]));
     engine.shutdown();
     assert_eq!(channels(&engine), (false, vec![]));
+}
+
+#[cfg(test)]
+#[test]
+fn the_replay_keeps_what_is_being_recorded_and_saves_it() {
+    let files = tempfile::tempdir().unwrap();
+    let dir = files.path().to_str().unwrap().to_owned();
+    let mut cfg = Config::default();
+    cfg.audio.mic_enabled = false;
+    cfg.audio.system_enabled = false;
+    cfg.video.width = 1280;
+    cfg.video.height = 720;
+    cfg.video.fps = 30;
+    cfg.output.record_dir = dir.clone();
+    cfg.output.keyframe_interval_sec = 1;
+
+    let (engine, _preview) = Engine::new(&cfg);
+    // Sin nada en marcha no hay qué guardar.
+    engine.set_replay(Some(2));
+    assert!(engine.save_replay(&dir).is_err());
+    let recording = engine.start_record(&cfg).unwrap();
+    // El codificador de verdad tarda en dar su primer segundo.
+    let until = Instant::now() + Duration::from_secs(20);
+    while engine.replay_secs() < 1 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(engine.replay_secs() >= 1, "la repetición no se llenó");
+    let clip = engine.save_replay(&dir).unwrap();
+    assert_ne!(clip, recording);
+    assert!(clip.metadata().unwrap().len() > 1000);
+    // Guardar no la vacía: se puede guardar otra vez, y sigue al parar de grabar.
+    engine.stop_record();
+    engine.wait_for_outputs();
+    assert!(engine.save_replay(&dir).is_ok());
+    // Apagada, suelta lo que tenía.
+    engine.set_replay(None);
+    assert!(engine.save_replay(&dir).is_err());
+    engine.shutdown();
 }

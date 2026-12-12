@@ -261,6 +261,17 @@ impl Engine {
         let first_div = first.divisor.max(1);
         let hub = Arc::new(Hub {
             interleaver: Some(Mutex::new(Interleaver::new(plan.tracks.len()))),
+            // La pista 0 es la calidad más alta: la misma que se graba.
+            replay: (first.canvas == Canvas::Main).then(|| {
+                self.inner.replay.feed(StreamInfo {
+                    width: first.width,
+                    height: first.height,
+                    fps: (fps / first_div).max(1),
+                    video_kbps: first.kbps,
+                    audio_kbps: out.audio_bitrate_kbps,
+                    hevc: first.kind.is_hevc(),
+                })
+            }),
             ..Hub::default()
         });
         hub.push(&flv::metadata_packet(&StreamInfo {

@@ -526,6 +526,21 @@ pub struct OutputSettings {
     /// Baja el bitrate de vídeo mientras algún destino está saturado y lo
     /// recupera poco a poco cuando la red se normaliza.
     pub dynamic_bitrate: bool,
+    /// Repetición instantánea: mientras se emite o se graba, recordar los
+    /// últimos segundos para guardarlos como vídeo cuando se pida.
+    pub replay: bool,
+    /// Segundos que recuerda la repetición instantánea.
+    pub replay_seconds: u32,
+}
+
+/// Duraciones que se ofrecen para la repetición instantánea, en segundos.
+pub const REPLAY_SECONDS: [u32; 5] = [15, 30, 60, 120, 300];
+
+impl OutputSettings {
+    /// Segundos que debe recordar la repetición instantánea (`None`: apagada).
+    pub fn replay_secs(&self) -> Option<u32> {
+        self.replay.then_some(self.replay_seconds.clamp(5, 600))
+    }
 }
 
 impl Default for OutputSettings {
@@ -548,6 +563,8 @@ impl Default for OutputSettings {
             auto_reconnect: true,
             // ≈10 minutos de reintentos (ver `output::retry_delay`).
             max_reconnect_attempts: 60,
+            replay: false,
+            replay_seconds: 30,
             dynamic_bitrate: true,
         }
     }
@@ -1865,6 +1882,8 @@ pub enum MouseAction {
     ToggleRecord,
     /// Enseña la ventana de KebiLive o la oculta (queda el icono junto al reloj).
     ToggleWindow,
+    /// Guarda la repetición instantánea (también sólo con el teclado).
+    SaveReplay,
 }
 
 /// Cliente OAuth «App de escritorio» de Google Cloud, pegado en Ajustes → Emisión.

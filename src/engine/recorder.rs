@@ -191,14 +191,40 @@ fn check_free_space(dir: &Path) -> std::io::Result<()> {
 }
 
 fn unique_path(dir: &Path, ext: &str) -> PathBuf {
+    unique_named(dir, "KebiLive", ext)
+}
+
+/// «`name` fecha hora.`ext`» en `dir`, sin pisar un archivo que ya exista.
+fn unique_named(dir: &Path, name: &str, ext: &str) -> PathBuf {
     let stamp = local_timestamp();
-    let mut path = dir.join(format!("KebiLive {stamp}.{ext}"));
+    let mut path = dir.join(format!("{name} {stamp}.{ext}"));
     let mut n = 2;
     while path.exists() {
-        path = dir.join(format!("KebiLive {stamp} ({n}).{ext}"));
+        path = dir.join(format!("{name} {stamp} ({n}).{ext}"));
         n += 1;
     }
     path
+}
+
+/// Escribe en `dir` un MP4 con `packets`, que ya están codificados: la
+/// cabecera de vídeo y lo que siga desde un keyframe. Es la repetición
+/// instantánea; `label` va en el nombre del archivo.
+pub fn write_clip(dir: &str, label: &str, info: &StreamInfo, packets: &[MediaPacket]) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).with_context(|| trf!("No se pudo crear la carpeta {dir}", "Could not create the folder {dir}"))?;
+    let dir_path = Path::new(dir);
+    check_free_space(dir_path)?;
+    let path = unique_named(dir_path, &format!("KebiLive {label}"), "mp4");
+    let file = File::create(&path).with_context(|| trf!("No se pudo crear {}", "Could not create {}", path.display()))?;
+    let mut container = Mp4Writer::new(BufWriter::with_capacity(1 << 20, file), info)?;
+    let mut state = Rebase::default();
+    let written = packets.iter().try_for_each(|pkt| state.feed(pkt, &mut container));
+    // Como en la grabación: aunque falle la escritura, se intenta cerrar el MP4.
+    let finished = container.finish();
+    if let Err(e) = written.and(finished) {
+        let _ = std::fs::remove_file(&path);
+        return Err(e).with_context(|| trf!("No se pudo escribir {}", "Could not write {}", path.display()));
+    }
+    Ok(path)
 }
 
 fn local_timestamp() -> String {
@@ -1028,6 +1054,33 @@ mod tests {
         let moov = &bytes[at as usize..];
         let stsz = moov.windows(4).position(|tag| tag == b"stsz").unwrap();
         u32::from_be_bytes(moov[stsz + 12..stsz + 16].try_into().unwrap())
+    }
+
+    #[test]
+    fn a_clip_of_encoded_packets_is_a_complete_mp4() {
+        let info = StreamInfo { width: 320, height: 180, fps: 30, video_kbps: 1000, audio_kbps: 128, hevc: false };
+        let mut packets = vec![flv::video_sequence_header_track(&[1, 0x64, 0, 0x1f, 0xff], false, 0)];
+        // Como la repetición: tiempos que no empiezan en cero, con audio de antes del primer keyframe.
+        packets.push(flv::audio_frame(&[3; 40], 49_990));
+        for frame in 0..90u32 {
+            let ts = 50_000 + frame * 33;
+            packets.push(flv::video_frame(&[7; 300], frame % 30 == 0, ts, 0, false));
+            packets.push(flv::audio_frame(&[3; 40], ts));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_clip(dir.path().to_str().unwrap(), "Repetición", &info, &packets).unwrap();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        assert!(name.starts_with("KebiLive Repetición ") && name.ends_with(".mp4"), "{name}");
+        let bytes = std::fs::read(&path).unwrap();
+        let boxes = top_level_boxes(&bytes);
+        let kinds: Vec<_> = boxes.iter().map(|(k, ..)| k.as_str()).collect();
+        assert_eq!(kinds, ["ftyp", "mdat", "moov"]);
+        assert_eq!(video_samples_in_moov(&bytes, boxes[2].1), 90);
+        // Otra a la vez no pisa la primera.
+        let second = write_clip(dir.path().to_str().unwrap(), "Repetición", &info, &packets).unwrap();
+        assert_ne!(second, path);
+        // Sin ningún keyframe no hay vídeo que guardar, pero tampoco falla.
+        assert!(write_clip(dir.path().to_str().unwrap(), "Vacía", &info, &packets[..2]).is_ok());
     }
 
     #[test]

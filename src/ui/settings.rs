@@ -1472,6 +1472,7 @@ impl SettingsView {
         let quality = m.config.output.record_quality;
         let codec = m.config.output.record_codec;
         let recording = m.stats.recording;
+        let (replay, replay_seconds) = (m.config.output.replay, m.config.output.replay_seconds);
         let dir_state = self.record_dir.clone();
         let browse = Button::new("browse-dir").outline().small().label(tr("Elegir…", "Choose…")).on_click(cx.listener(
             move |_, _: &ClickEvent, window, cx| {
@@ -1541,6 +1542,36 @@ impl SettingsView {
                     h_flex().gap_2().child(div().flex_1().min_w_0().child(Input::new(&self.record_dir).small())).child(browse).child(reveal),
                     app,
                 )],
+                app,
+            ))
+            .child(group(
+                tr("Repetición instantánea", "Instant replay"),
+                [
+                    row(
+                        tr("Recordar los últimos segundos", "Remember the last seconds"),
+                        Some(tr(
+                            "Mientras emites o grabas, KebiLive guarda en memoria lo último que salió. «Guardar repetición», en Controles o con un atajo de teclado, lo deja como vídeo en la carpeta de grabaciones. No usa más tarjeta gráfica: aprovecha lo que ya se codifica.",
+                            "While you stream or record, KebiLive keeps the latest output in memory. “Save replay”, in Controls or with a keyboard shortcut, leaves it as a video in the recordings folder. It uses no extra graphics card: it reuses what is already being encoded.",
+                        )),
+                        Switch::new("replay")
+                            .checked(replay)
+                            .on_change(on(&main, |m, on: &bool, _, cx| m.set_replay(Some(*on), None, cx))),
+                        app,
+                    ),
+                    row(
+                        tr("Cuánto recuerda", "How much it remembers"),
+                        None,
+                        choice(
+                            "replay-seconds",
+                            &main,
+                            replay_durations(replay_seconds),
+                            replay_seconds,
+                            !replay,
+                            |m, seconds, cx| m.set_replay(None, Some(seconds), cx),
+                        ),
+                        app,
+                    ),
+                ],
                 app,
             ))
             .child(
@@ -2053,10 +2084,10 @@ impl SettingsView {
         }
         if any {
             rows.push(row(
-                tr("Avisar al emitir o grabar con un atajo", "Tell me when a shortcut starts or stops streaming or recording"),
+                tr("Avisar de lo que hace un atajo", "Tell me what a shortcut did"),
                 Some(tr(
-                    "Sin KebiLive delante, un aviso junto al reloj dice si el directo o la grabación empezó o se detuvo.",
-                    "Without KebiLive in front, a notice next to the clock says whether the stream or the recording started or stopped.",
+                    "Sin KebiLive delante, un aviso junto al reloj dice si el directo o la grabación empezó o se detuvo, o si se guardó la repetición.",
+                    "Without KebiLive in front, a notice next to the clock says whether the stream or the recording started or stopped, or the replay was saved.",
                 )),
                 Switch::new("hotkey-notices")
                     .checked(!m.config.ui.quiet_hotkeys)
@@ -2090,6 +2121,20 @@ impl SettingsView {
     }
 }
 
+/// Las duraciones de la repetición instantánea, con la guardada si es otra.
+fn replay_durations(current: u32) -> Vec<(String, u32)> {
+    let label = |seconds: u32| match seconds {
+        s if s % 60 == 0 => trf!("{} min", "{} min", s / 60),
+        s => trf!("{s} s", "{s} s"),
+    };
+    let mut seconds = crate::config::REPLAY_SECONDS.to_vec();
+    if !seconds.contains(&current) {
+        seconds.push(current);
+        seconds.sort_unstable();
+    }
+    seconds.into_iter().map(|s| (label(s), s)).collect()
+}
+
 /// Cómo se lee una combinación: «Ctrl + Alt + F5».
 pub fn key_combo_name((mods, key): (u8, u32)) -> String {
     use ::platform::hotkey::{ALT, CTRL, SHIFT, WIN, key_name};
@@ -2107,6 +2152,7 @@ fn key_actions(scenes: &[(u64, String)]) -> Vec<(String, MouseAction)> {
         (tr("Iniciar o detener la retransmisión", "Start or stop streaming").to_string(), MouseAction::ToggleStream),
         (tr("Iniciar o detener la grabación", "Start or stop recording").into(), MouseAction::ToggleRecord),
         (tr("Mostrar u ocultar KebiLive", "Show or hide KebiLive").into(), MouseAction::ToggleWindow),
+        (tr("Guardar la repetición instantánea", "Save the instant replay").into(), MouseAction::SaveReplay),
     ]);
     out
 }
