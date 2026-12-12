@@ -335,7 +335,7 @@ impl Host {
         };
 
         let item = GraphicsCaptureItem::CreateFromVisual(&root)?;
-        let capture = run_item(device, &item, false, wanted, on_frame, failed)?;
+        let capture = run_item(device, &item, false, None, wanted, on_frame, failed)?;
         Ok(Self {
             capture,
             _webview: webview,

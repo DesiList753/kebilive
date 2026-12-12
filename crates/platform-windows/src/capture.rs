@@ -10,12 +10,12 @@ use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+    ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -169,8 +169,11 @@ pub(crate) fn utf16_until_nul(buf: &[u16]) -> String {
 pub enum Target {
     /// `Monitor::id`.
     Monitor(u32),
-    /// `Window::id`.
+    /// Una ventana (`Window::id`) entera, con su barra de título y su marco.
     Window(u32),
+    /// Sólo el contenido de una ventana (`Window::id`): sin barra de título
+    /// ni marco, como se ve un juego en modo ventana.
+    WindowContent(u32),
     /// El contenido de una ventana (`Window::id`) copiando su imagen: sin el
     /// borde que Windows 10 dibuja al capturar ni barra de título, pero más
     /// despacio (ver `window_copy`).
@@ -195,8 +198,42 @@ pub fn target_exists(target: Target) -> bool {
     match target {
         Target::Monitor(id) => monitors().iter().any(|m| m.id == id),
         // SAFETY: `IsWindow` acepta cualquier valor.
-        Target::Window(id) | Target::WindowCopy(id) => unsafe { IsWindow(Some(HWND(id as usize as *mut _))) }.as_bool(),
+        Target::Window(id) | Target::WindowContent(id) | Target::WindowCopy(id) => {
+            unsafe { IsWindow(Some(HWND(id as usize as *mut _))) }.as_bool()
+        }
     }
+}
+
+/// Dónde cae el contenido de una ventana dentro de su imagen capturada, de
+/// `frame` píxeles: (izquierda, arriba, ancho, alto). `bounds` es lo que se
+/// captura (la ventana como se ve, en la pantalla), `origin` la esquina del
+/// contenido en la pantalla y `client` su tamaño. `None` si no hay contenido
+/// o no cae dentro (la ventana está cambiando de tamaño).
+fn content_box(frame: (u32, u32), bounds: (i32, i32), origin: (i32, i32), client: (i32, i32)) -> Option<(u32, u32, u32, u32)> {
+    let left = u32::try_from(origin.0.saturating_sub(bounds.0)).unwrap_or(0);
+    let top = u32::try_from(origin.1.saturating_sub(bounds.1)).unwrap_or(0);
+    let width = u32::try_from(client.0).ok()?.min(frame.0.checked_sub(left)?);
+    let height = u32::try_from(client.1).ok()?.min(frame.1.checked_sub(top)?);
+    (width > 0 && height > 0).then_some((left, top, width, height))
+}
+
+/// El contenido de la ventana `id` dentro de su imagen capturada (ver `content_box`).
+fn window_content(id: isize, frame: (u32, u32)) -> Option<(u32, u32, u32, u32)> {
+    let window = HWND(id as *mut _);
+    let (mut client, mut bounds, mut origin) = (RECT::default(), RECT::default(), POINT::default());
+    // SAFETY: los punteros son a locales válidos, con su tamaño; con un
+    // identificador que ya no es de una ventana, las llamadas fallan sin más.
+    unsafe {
+        if IsIconic(window).as_bool() {
+            return None;
+        }
+        GetClientRect(window, &mut client).ok()?;
+        DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut bounds).cast(), size_of::<RECT>() as u32).ok()?;
+        if !ClientToScreen(window, &mut origin).as_bool() {
+            return None;
+        }
+    }
+    content_box(frame, (bounds.left, bounds.top), (origin.x, origin.y), (client.right, client.bottom))
 }
 
 /// Captura en marcha: entrega cada frame hasta que se suelta.
@@ -336,6 +373,8 @@ struct Frames {
     d3d: IDirect3DDevice,
     size: SizeInt32,
     textures: TexturePool,
+    /// La ventana de la que sólo se quiere el contenido.
+    content_of: Option<isize>,
 }
 
 // SAFETY: `IDirect3DDevice` es ágil (de hilo libre) y el resto ya es `Send`;
@@ -355,17 +394,25 @@ fn run(
     let item: GraphicsCaptureItem = unsafe {
         match target {
             Target::Monitor(id) => interop.CreateForMonitor(HMONITOR(id as usize as *mut _))?,
-            Target::Window(id) | Target::WindowCopy(id) => interop.CreateForWindow(HWND(id as usize as *mut _))?,
+            Target::Window(id) | Target::WindowContent(id) | Target::WindowCopy(id) => {
+                interop.CreateForWindow(HWND(id as usize as *mut _))?
+            }
         }
     };
-    run_item(device, &item, cursor, wanted, on_frame, closed)
+    let content_of = match target {
+        Target::WindowContent(id) => Some(id as usize as isize),
+        _ => None,
+    };
+    run_item(device, &item, cursor, content_of, wanted, on_frame, closed)
 }
 
 /// Captura `item` (una pantalla, una ventana o un visual de composición).
+/// `content_of`: la ventana de la que sólo se entrega el contenido.
 pub(crate) fn run_item(
     device: &Arc<Device>,
     item: &GraphicsCaptureItem,
     cursor: bool,
+    content_of: Option<isize>,
     wanted: Arc<dyn Fn() -> bool + Send + Sync>,
     on_frame: Arc<dyn Fn(Arc<Texture>) + Send + Sync>,
     closed: Arc<AtomicBool>,
@@ -380,7 +427,8 @@ pub(crate) fn run_item(
     let _ = session.SetIsCursorCaptureEnabled(cursor);
     let _ = session.SetIsBorderRequired(false);
 
-    let frames = std::sync::Mutex::new(Frames { device: device.clone(), d3d, size, textures: TexturePool::new(false) });
+    let frames =
+        std::sync::Mutex::new(Frames { device: device.clone(), d3d, size, textures: TexturePool::new(false), content_of });
     pool.FrameArrived(&TypedEventHandler::new(move |pool: windows::core::Ref<Direct3D11CaptureFramePool>, _| {
         let Some(pool) = pool.as_ref() else { return Ok(()) };
         // Un pánico no puede atravesar el marco del sistema.
@@ -403,11 +451,22 @@ pub(crate) fn run_item(
             // SAFETY: la superficie de un frame de captura es una textura 2D.
             let source: ID3D11Texture2D = unsafe { access.GetInterface()? };
             let (device, width, height) = (frames.device.clone(), content.Width as u32, content.Height as u32);
+            // Sin la barra de título ni el marco, si se pide (y mientras se pueda saber dónde están).
+            let part = frames.content_of.and_then(|window| window_content(window, (width, height)));
+            let (left, top, width, height) = part.unwrap_or((0, 0, width, height));
             // El frame vuelve al sistema al cerrarlo: se copia a una textura propia.
             if let Some(texture) = frames.textures.next(&device, width, height) {
-                texture.copy_from(&source);
+                let copied = match part {
+                    Some(_) => texture.copy_part_from(&source, left, top),
+                    None => {
+                        texture.copy_from(&source);
+                        true
+                    }
+                };
                 drop(frames);
-                on_frame(texture);
+                if copied {
+                    on_frame(texture);
+                }
             }
             frame.Close()
         }));
@@ -437,7 +496,56 @@ mod tests {
             assert!(target_exists(Target::Monitor(first.id)));
         }
         assert!(!target_exists(Target::Window(0)));
+        assert!(!target_exists(Target::WindowContent(0)));
         assert!(!target_exists(Target::WindowCopy(0)));
+    }
+
+    #[test]
+    fn finds_the_content_inside_the_captured_window() {
+        // Una ventana de 1280×751 en (100, 50) con una barra de título de 31 px y 1 px de marco.
+        assert_eq!(content_box((1282, 753), (100, 50), (101, 82), (1280, 720)), Some((1, 32, 1280, 720)));
+        // Una ventana sin marco (un juego sin bordes): el contenido es la imagen entera.
+        assert_eq!(content_box((1920, 1080), (0, 0), (0, 0), (1920, 1080)), Some((0, 0, 1920, 1080)));
+        // Cambiando de tamaño, la imagen aún es la de antes: se recorta a lo que hay.
+        assert_eq!(content_box((800, 600), (0, 0), (1, 32), (1280, 720)), Some((1, 32, 799, 568)));
+        // El contenido nunca empieza fuera de la imagen por arriba o por la izquierda.
+        assert_eq!(content_box((800, 600), (10, 10), (5, 5), (800, 600)), Some((0, 0, 800, 600)));
+        // Sin contenido (minimizada, o la imagen es más pequeña que la barra) no hay recorte.
+        assert_eq!(content_box((800, 600), (0, 0), (1, 32), (0, 0)), None);
+        assert_eq!(content_box((800, 20), (0, 0), (1, 32), (798, 500)), None);
+    }
+
+    /// Capturar sólo el contenido entrega una imagen del tamaño del área de la
+    /// ventana, sin su barra de título.
+    #[test]
+    fn captures_only_the_content_of_a_window() {
+        let Some(device) = Device::shared() else { return };
+        let window = windows()
+            .into_iter()
+            // SAFETY: `IsIconic` acepta cualquier valor.
+            .filter(|w| !unsafe { IsIconic(HWND(w.id as usize as *mut _)) }.as_bool())
+            .max_by_key(|w| w.width * w.height);
+        let Some(window) = window else { return };
+        let capture = |target: Target| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let session = CaptureSession::start(&device, target, false, || true, move |frame| {
+                let _ = tx.send(frame);
+            })?;
+            let frame = rx.recv_timeout(std::time::Duration::from_secs(5)).ok()?;
+            drop(session);
+            Some((frame.width(), frame.height()))
+        };
+        // Sin sesión interactiva (CI) o con una ventana que no se deja, no hay captura.
+        let (Some(whole), Some(content)) = (capture(Target::Window(window.id)), capture(Target::WindowContent(window.id)))
+        else {
+            return;
+        };
+        let mut client = RECT::default();
+        // SAFETY: `client` es un local válido.
+        let _ = unsafe { GetClientRect(HWND(window.id as usize as *mut _), &mut client) };
+        eprintln!("«{}»: entera {whole:?}, contenido {content:?}, área {}×{}", window.app, client.right, client.bottom);
+        assert!(content.0 <= whole.0 && content.1 <= whole.1);
+        assert!(content.0 <= client.right as u32 && content.1 <= client.bottom as u32);
     }
 
     /// Copiar la imagen de una ventana entrega su contenido, opaco, sin pasar

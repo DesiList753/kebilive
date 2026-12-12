@@ -938,6 +938,10 @@ pub enum SourceKind {
         /// amarillo de Windows 10 ni barra de título, hasta 30 veces por segundo.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         borderless: bool,
+        /// La ventana entera, con su barra de título y su marco. Sin marcar
+        /// (lo normal) sale sólo su contenido, como un juego en modo ventana.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        whole_window: bool,
         /// Ejecutable de la ventana, sin ruta ni extensión. Con él y el
         /// título se vuelve a encontrar cuando la aplicación se cierra y se
         /// abre de nuevo (el `window_id` sólo vale mientras la ventana vive).
@@ -2751,19 +2755,28 @@ mod canvas_tests {
     fn window_sources_copy_their_image_only_when_asked() {
         use crate::engine::capture::CaptureKey;
         let kind: SourceKind = serde_json::from_str(r#"{"Window":{"window_id":7,"title":"Juego"}}"#).unwrap();
-        assert_eq!(kind, SourceKind::Window { window_id: 7, title: "Juego".into(), show_cursor: true, borderless: false, app: String::new() });
+        assert_eq!(kind, SourceKind::Window { window_id: 7, title: "Juego".into(), show_cursor: true, borderless: false, whole_window: false, app: String::new() });
         assert!(!serde_json::to_string(&kind).unwrap().contains("borderless"), "apagado no se guarda");
         assert_eq!(
             CaptureKey::for_source(&kind),
-            Some(CaptureKey::Window { id: 7, cursor: true, copy: false, title: "Juego".into(), app: String::new() })
+            Some(CaptureKey::Window { id: 7, cursor: true, copy: false, whole: false, title: "Juego".into(), app: String::new() })
         );
         // Sin borde: otra captura (la imagen se copia) y se conserva al guardar.
-        let kind = SourceKind::Window { window_id: 7, title: "Juego".into(), show_cursor: false, borderless: true, app: "juego".into() };
+        let kind = SourceKind::Window { window_id: 7, title: "Juego".into(), show_cursor: false, borderless: true, whole_window: false, app: "juego".into() };
         let saved = serde_json::to_string(&kind).unwrap();
         assert_eq!(serde_json::from_str::<SourceKind>(&saved).unwrap(), kind);
         assert_eq!(
             CaptureKey::for_source(&kind),
-            Some(CaptureKey::Window { id: 7, cursor: false, copy: true, title: "Juego".into(), app: "juego".into() })
+            Some(CaptureKey::Window { id: 7, cursor: false, copy: true, whole: false, title: "Juego".into(), app: "juego".into() })
+        );
+        // Con su barra de título: otra captura también, y se conserva al guardar.
+        let kind = SourceKind::Window { window_id: 7, title: "Juego".into(), show_cursor: true, borderless: false, whole_window: true, app: String::new() };
+        let saved = serde_json::to_string(&kind).unwrap();
+        assert!(saved.contains("whole_window"));
+        assert_eq!(serde_json::from_str::<SourceKind>(&saved).unwrap(), kind);
+        assert_eq!(
+            CaptureKey::for_source(&kind),
+            Some(CaptureKey::Window { id: 7, cursor: true, copy: false, whole: true, title: "Juego".into(), app: String::new() })
         );
     }
 
@@ -2772,7 +2785,7 @@ mod canvas_tests {
     #[test]
     fn old_window_sources_learn_their_app_from_their_name() {
         let window = |name: &str, title: &str, app: &str| {
-            let kind = SourceKind::Window { window_id: 1, title: title.into(), show_cursor: true, borderless: false, app: app.into() };
+            let kind = SourceKind::Window { window_id: 1, title: title.into(), show_cursor: true, borderless: false, whole_window: false, app: app.into() };
             Source::new(name, kind, (1920, 1080))
         };
         let mut config = Config::default();

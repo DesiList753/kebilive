@@ -40,8 +40,9 @@ impl DisplayRef {
 pub enum CaptureKey {
     Display { display: DisplayRef, cursor: bool },
     /// `copy`: copiando su imagen (ver `SourceKind::Window::borderless`).
+    /// `whole`: con su barra de título y su marco (ver `whole_window`).
     /// `title` y `app`: con qué reencontrarla si `id` ya no existe.
-    Window { id: u32, cursor: bool, copy: bool, title: String, app: String },
+    Window { id: u32, cursor: bool, copy: bool, whole: bool, title: String, app: String },
     Camera(String),
     /// Archivo de vídeo (las fuentes con la misma ruta comparten reproducción).
     Video(String),
@@ -92,10 +93,11 @@ impl CaptureKey {
             SourceKind::Display { display_id, show_cursor, uuid } => {
                 Some(CaptureKey::Display { display: DisplayRef::of(*display_id, uuid.as_deref()), cursor: *show_cursor })
             }
-            SourceKind::Window { window_id, show_cursor, borderless, title, app } => Some(CaptureKey::Window {
+            SourceKind::Window { window_id, show_cursor, borderless, whole_window, title, app } => Some(CaptureKey::Window {
                 id: *window_id,
                 cursor: *show_cursor,
                 copy: *borderless,
+                whole: *whole_window,
                 title: title.clone(),
                 app: app.clone(),
             }),

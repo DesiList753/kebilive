@@ -382,6 +382,26 @@ impl Texture {
         unsafe { self.device.context.CopyResource(&self.texture, source) };
     }
 
+    /// Copia en esta textura el trozo de `source` que empieza en (`left`,
+    /// `top`) y mide lo que ella. `false` si no es BGRA o el trozo se sale.
+    pub(crate) fn copy_part_from(&self, source: &ID3D11Texture2D, left: u32, top: u32) -> bool {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: `desc` es un local válido; la copia no sale de las dos
+        // texturas porque el trozo cabe en ambas (comprobado antes).
+        unsafe {
+            source.GetDesc(&mut desc);
+            let fits = left.checked_add(self.width).is_some_and(|right| right <= desc.Width)
+                && top.checked_add(self.height).is_some_and(|bottom| bottom <= desc.Height);
+            if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || !fits {
+                return false;
+            }
+            let region =
+                D3D11_BOX { left, top, front: 0, right: left + self.width, bottom: top + self.height, back: 1 };
+            self.device.context.CopySubresourceRegion(&self.texture, 0, 0, 0, 0, source, 0, Some(&region));
+        }
+        true
+    }
+
     /// Copia en esta textura la capa `subresource` de `source`, que puede ser
     /// más grande (los descodificadores redondean el tamaño). `false` si no es
     /// BGRA o no la cubre.

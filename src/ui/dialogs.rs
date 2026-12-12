@@ -274,7 +274,7 @@ fn pick_device(m: &mut MainView, kind: NewSource, found: Devices, window: &mut W
                     title: w.title.clone(),
                     detail: format!("{} · {}×{}", w.app, w.width, w.height),
                     name: format!("{} — {}", w.app, w.title),
-                    kind: SourceKind::Window { window_id: w.id, title: w.title.clone(), show_cursor: true, borderless: false, app: w.app.clone() },
+                    kind: SourceKind::Window { window_id: w.id, title: w.title.clone(), show_cursor: true, borderless: false, whole_window: false, app: w.app.clone() },
                 }))
                 .collect(),
         ),
@@ -1499,6 +1499,19 @@ impl SourceEditor {
         cx.notify();
     }
 
+    fn set_whole_window(&mut self, on: bool, cx: &mut Context<Self>) {
+        let id = self.source_id;
+        self.main
+            .update(cx, |m, cx| {
+                if let Some(SourceKind::Window { whole_window, .. }) = m.source_mut(id).map(|s| &mut s.kind) {
+                    *whole_window = on;
+                    m.scene_changed(cx);
+                }
+            })
+            .ok();
+        cx.notify();
+    }
+
     fn set_borderless(&mut self, on: bool, cx: &mut Context<Self>) {
         let id = self.source_id;
         self.main
@@ -1978,12 +1991,28 @@ impl Render for SourceEditor {
             Some(SourceKind::Display { display_id, show_cursor, uuid }) => {
                 Some(self.screen_row(*display_id, uuid.as_deref(), *show_cursor, cx))
             }
-            Some(SourceKind::Window { show_cursor, borderless, .. }) => {
+            Some(SourceKind::Window { show_cursor, borderless, whole_window, .. }) => {
                 let cursor = Switch::new("window-cursor")
                     .small()
                     .label(tr("Mostrar cursor", "Show cursor"))
                     .checked(*show_cursor)
                     .on_change(cx.listener(|this, on: &bool, _, cx| this.set_cursor(*on, cx)));
+                // Copiando la imagen («Sin borde amarillo») ya sale sólo el contenido.
+                let whole = (!*borderless).then(|| {
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            Switch::new("window-whole")
+                                .small()
+                                .label(tr("Con barra de título", "With its title bar"))
+                                .checked(*whole_window)
+                                .on_change(cx.listener(|this, on: &bool, _, cx| this.set_whole_window(*on, cx))),
+                        )
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(tr(
+                            "Apagado, sale sólo el contenido de la ventana: un juego en modo ventana se ve sin su barra                              de título ni su marco.",
+                            "Off, only the contents of the window show: a game in windowed mode appears without its                              title bar or frame.",
+                        )))
+                });
                 // Windows 11 ya captura sin borde: la opción sólo hace falta
                 // en Windows 10 (o si la fuente ya la trae activada).
                 let border = (*borderless || !::platform::capture::can_hide_border()).then(|| {
@@ -2017,7 +2046,7 @@ impl Render for SourceEditor {
                             "This app shares its image through Spout2: it arrives with transparency and no title bar or borders.",
                         )))
                 });
-                Some(row(tr("Ventana", "Window"), v_flex().gap_2().child(cursor).children(border).children(spout), cx))
+                Some(row(tr("Ventana", "Window"), v_flex().gap_2().child(cursor).children(whole).children(border).children(spout), cx))
             }
             _ => None,
         };

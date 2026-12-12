@@ -816,7 +816,7 @@ impl Importer<'_> {
         let show_cursor = s[if game { "capture_cursor" } else { "cursor" }].as_bool().unwrap_or(true);
         // Con su ejecutable: la fuente la encuentra cuando se abra, aunque ahora esté cerrada.
         let app = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(&exe).to_string();
-        Mapped::Visual { kind: SourceKind::Window { window_id, title, show_cursor, borderless: false, app }, native, crop_factor: (1.0, 1.0), opacity }
+        Mapped::Visual { kind: SourceKind::Window { window_id, title, show_cursor, borderless: false, whole_window: false, app }, native, crop_factor: (1.0, 1.0), opacity }
     }
 
     fn map(&mut self, source: &Value) -> Mapped {
@@ -865,7 +865,7 @@ impl Importer<'_> {
                         let title = s["window_name"].as_str().unwrap_or("").to_string();
                         self.note(format!("«{name}»: captura de ventana importada; vuelve a elegir la ventana (los ids cambian al reiniciar las apps)"));
                         let opacity = self.opacity(source);
-                        visual(SourceKind::Window { window_id, title, show_cursor, borderless: false, app: String::new() }, None, (1.0, 1.0), opacity)
+                        visual(SourceKind::Window { window_id, title, show_cursor, borderless: false, whole_window: false, app: String::new() }, None, (1.0, 1.0), opacity)
                     }
                     _ => unsupported("captura de aplicación"),
                 }
@@ -1753,10 +1753,10 @@ mod tests {
         assert_eq!(sources[0].rect(), (0.0, 0.0, 1920.0, 1080.0));
 
         // Las ventanas, por ejecutable y título: la que está abierta ahora, con su tamaño.
-        assert_eq!(sources[1].kind, SourceKind::Window { window_id: 4242, title: "Partida guardada - Juego".into(), show_cursor: true, borderless: false, app: "Juego".into() });
+        assert_eq!(sources[1].kind, SourceKind::Window { window_id: 4242, title: "Partida guardada - Juego".into(), show_cursor: true, borderless: false, whole_window: false, app: "Juego".into() });
         assert_eq!(sources[1].rect(), (0.0, 0.0, 1600.0, 900.0));
-        assert_eq!(sources[4].kind, SourceKind::Window { window_id: 4242, title: "Documento: notas".into(), show_cursor: true, borderless: false, app: "editor".into() });
-        assert_eq!(sources[5].kind, SourceKind::Window { window_id: 0, title: "Otra".into(), show_cursor: true, borderless: false, app: "cerrada".into() });
+        assert_eq!(sources[4].kind, SourceKind::Window { window_id: 4242, title: "Documento: notas".into(), show_cursor: true, borderless: false, whole_window: false, app: "editor".into() });
+        assert_eq!(sources[5].kind, SourceKind::Window { window_id: 0, title: "Otra".into(), show_cursor: true, borderless: false, whole_window: false, app: "cerrada".into() });
 
         // El avatar con transparencia y el complemento Spout2, como fuentes Spout2.
         assert_eq!(sources[2].kind, SourceKind::Spout(crate::config::SpoutSource::default()));
