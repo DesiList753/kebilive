@@ -989,7 +989,13 @@ mod tests {
         let Some(shared) = Device::shared() else { return };
         assert!(listed.iter().any(|a| a.name == shared.name()), "{} en {listed:?}", shared.name());
         for adapter in hardware_adapters() {
-            let device = Device::create_on(Some(&adapter.cast().unwrap())).expect("dispositivo");
+            let device = match Device::create_on(Some(&adapter.cast().unwrap())) {
+                Ok(device) => device,
+                // El adaptador de pantalla de una máquina virtual (el CI) aparece en
+                // la lista sin poder con Direct3D 11; al elegirlo, la app usa la de Windows.
+                Err(e) if e.code() == windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED => continue,
+                Err(e) => panic!("dispositivo: {e}"),
+            };
             assert!(listed.iter().any(|a| a.name == device.name()));
         }
     }
