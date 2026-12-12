@@ -21,6 +21,8 @@ Windows doesn't ask for permission to use the screen, camera or microphone, unle
 | Arrows | Nudge the selected source |
 | `Ctrl++` / `Ctrl+-` | Chat text size |
 
+These work with the KebiLive window in front. For shortcuts that work from inside a game, see **Keyboard shortcuts that work everywhere** under [In the background](#in-the-background).
+
 ## Destinations
 
 | Platform | Where to find the key | Notes |
@@ -101,6 +103,7 @@ KebiLive does not need its window to keep streaming.
 
 - **The icon next to the clock** shows a red dot while you stream or record. Click it to open the window. Right-click it to switch scenes, mute the microphone, stop the stream or the recording, hide the window (at any time, also when you are not live) or quit.
 - **Closing the window while you are live** (or recording) hides it instead of stopping: the stream carries on and the icon stays. To quit, right-click the icon → **Quit**, or press `Ctrl+Q`; KebiLive asks before stopping the stream. With nothing running, the X closes the app as usual. **Settings → General → In the background** turns this off.
+- **Keyboard shortcuts that work everywhere.** In **Settings → General → Keyboard shortcuts**, press **Add shortcut**, press the keys, and pick what they do: switch scene, mute the microphone or PC audio, start or stop streaming or recording, show or hide KebiLive. They work while you are inside a game or any other app. Function keys (`F1`…`F24`) and numeric keypad keys can be used alone; letters and digits need `Ctrl`, `Alt` or `Win`. A shortcut stops doing what it did in other apps, so choose one your game does not use. If Windows or another app already owns the combination, Settings says so. When a shortcut starts or stops the stream or the recording and KebiLive is not in front, a notice next to the clock confirms it; a switch in the same place turns the notices off.
 - Opening KebiLive again while it is hidden shows the window you already have instead of starting a second copy.
 - **The preview pauses by itself when you can't see it**: with the window hidden, minimized or completely covered by another one (a full screen game), KebiLive stops drawing the preview and the graphics card is left for the game and the stream. It comes back as soon as the window shows. The setting is in the same place.
 - **Pause the preview yourself** with the eye button at the top right of the preview, for when the window stays visible on another monitor and you don't need to look at it. The stream and the recording do not change.

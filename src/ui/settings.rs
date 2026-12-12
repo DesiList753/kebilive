@@ -120,7 +120,10 @@ fn section_lead(ix: usize) -> &'static str {
         2 => tr("Resolución, fotogramas y lienzo vertical.", "Resolution, frame rate and the vertical canvas."),
         3 => tr("Micrófono y sonido del PC.", "Microphone and PC sound."),
         4 => tr("Dónde y con qué calidad se guardan las grabaciones.", "Where recordings go, and at what quality."),
-        _ => tr("Idioma, actualizaciones y botones del ratón.", "Language, updates and mouse buttons."),
+        _ => tr(
+            "Idioma, actualizaciones, atajos de teclado y botones del ratón.",
+            "Language, updates, keyboard shortcuts and mouse buttons.",
+        ),
     }
 }
 
@@ -225,11 +228,15 @@ impl SettingsView {
             cx.observe(&kick, |_, _, cx| cx.notify()),
             // Estado de Enhanced Broadcasting durante el directo.
             cx.observe(&live, |_, _, cx| cx.notify()),
-            // Al cerrar Ajustes deja de esperar el botón del ratón que se iba a asignar.
+            // Al cerrar Ajustes deja de esperar el botón del ratón o la
+            // combinación de teclas que se iba a asignar.
             cx.on_release(|this: &mut Self, cx| {
                 this.main.update(cx, |m, cx| {
                     if m.mouse_learning {
                         m.learn_mouse_button(false, cx);
+                    }
+                    if m.key_learning {
+                        m.learn_key(false, cx);
                     }
                 })
             }),
@@ -1655,6 +1662,7 @@ impl SettingsView {
                     .into_any_element(),
             );
         }
+        let keys = self.keys_group(cx);
         let missing_permission = (learning || !bindings.is_empty()) && !::platform::input::has_permission();
         let language = m.config.ui.language;
         let languages = crate::i18n::Language::ALL.iter().map(|l| (l.label().to_string(), *l)).collect();
@@ -1764,6 +1772,7 @@ impl SettingsView {
                 ],
                 cx,
             ))
+            .child(keys)
             .child(
                 v_flex()
                     .gap_2()
@@ -1815,6 +1824,143 @@ impl SettingsView {
                     }),
             )
     }
+}
+
+impl SettingsView {
+    /// Ajustes → General: los atajos de teclado que funcionan en todo el sistema.
+    fn keys_group(&self, cx: &App) -> Div {
+        let main = &self.main;
+        let m = main.read(cx);
+        let learning = m.key_learning;
+        let scenes: Vec<(u64, String)> = m.config.scenes.iter().map(|s| (s.id, s.name.clone())).collect();
+        let theme = cx.theme();
+        let mut rows: Vec<AnyElement> = m
+            .config
+            .hotkeys
+            .iter()
+            .enumerate()
+            .map(|(ix, binding)| {
+                let combo = binding.combo();
+                let mut options: Vec<(String, ((u8, u32), MouseAction))> =
+                    key_actions(&scenes).into_iter().map(|(label, action)| (label, (combo, action))).collect();
+                if !options.iter().any(|(_, (_, a))| *a == binding.action) {
+                    options.push((tr("Escena borrada (no hace nada)", "Deleted scene (does nothing)").into(), (combo, binding.action)));
+                }
+                let rejected = m.keys_rejected.contains(&combo).then(|| {
+                    tr(
+                        "No funciona: ya la usa otra app o Windows. Prueba con otra combinación.",
+                        "Not working: another app or Windows already uses it. Try another combination.",
+                    )
+                });
+                row(
+                    key_combo_name(combo),
+                    rejected,
+                    h_flex()
+                        .gap_1()
+                        .child(choice(("key-action", ix), main, options, (combo, binding.action), false, |m, (c, a), cx| {
+                            m.set_key_action(c, a, cx)
+                        }))
+                        .child(
+                            Button::new(("key-remove", ix))
+                                .ghost()
+                                .small()
+                                .icon(IconName::Delete)
+                                .tooltip(tr("Quitar este atajo", "Remove this shortcut"))
+                                .on_click(on(main, move |m, _: &ClickEvent, _, cx| m.remove_key(combo, cx))),
+                        ),
+                    cx,
+                )
+            })
+            .collect();
+        let any = !rows.is_empty();
+        if learning {
+            rows.push(
+                h_flex()
+                    .gap_3()
+                    .px_4()
+                    .py_3()
+                    .child(div().flex_1().text_sm().text_color(theme.primary).child(tr(
+                        "Pulsa la combinación de teclas que quieras asignar… (Escape la cancela)",
+                        "Press the key combination you want to assign… (Escape cancels)",
+                    )))
+                    .child(
+                        Button::new("key-learn-cancel")
+                            .outline()
+                            .small()
+                            .label(tr("Cancelar", "Cancel"))
+                            .on_click(on(main, |m, _: &ClickEvent, _, cx| m.learn_key(false, cx))),
+                    )
+                    .into_any_element(),
+            );
+        } else if !any {
+            rows.push(
+                div()
+                    .px_4()
+                    .py_3()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(tr("Todavía no hay atajos asignados.", "No shortcuts assigned yet."))
+                    .into_any_element(),
+            );
+        }
+        if any {
+            rows.push(row(
+                tr("Avisar al emitir o grabar con un atajo", "Tell me when a shortcut starts or stops streaming or recording"),
+                Some(tr(
+                    "Sin KebiLive delante, un aviso junto al reloj dice si el directo o la grabación empezó o se detuvo.",
+                    "Without KebiLive in front, a notice next to the clock says whether the stream or the recording started or stopped.",
+                )),
+                Switch::new("hotkey-notices")
+                    .checked(!m.config.ui.quiet_hotkeys)
+                    .on_change(on(main, |m, on: &bool, _, cx| m.set_quiet_hotkeys(!*on, cx))),
+                cx,
+            ));
+        }
+        v_flex()
+            .gap_2()
+            .child(group_title(tr("Atajos de teclado", "Keyboard shortcuts"), cx))
+            .child(card(rows, cx))
+            .child(footnote(
+                tr(
+                    "Funcionan aunque estés en otra app o dentro de un juego, y allí esa combinación deja de hacer lo que hacía. Las teclas de función (F1…F24) y las del teclado numérico valen solas; las letras y los números necesitan Ctrl, Alt o Windows.",
+                    "They work even while you're in another app or inside a game, and that combination stops doing what it did there. Function keys (F1…F24) and numeric keypad keys work on their own; letters and digits need Ctrl, Alt or Windows.",
+                ),
+                cx,
+            ))
+            .when(!learning, |el| {
+                el.child(
+                    h_flex().pt_1().child(
+                        Button::new("key-learn")
+                            .outline()
+                            .small()
+                            .icon(IconName::Plus)
+                            .label(tr("Añadir atajo", "Add shortcut"))
+                            .on_click(on(main, |m, _: &ClickEvent, _, cx| m.learn_key(true, cx))),
+                    ),
+                )
+            })
+    }
+}
+
+/// Cómo se lee una combinación: «Ctrl + Alt + F5».
+pub fn key_combo_name((mods, key): (u8, u32)) -> String {
+    use ::platform::hotkey::{ALT, CTRL, SHIFT, WIN, key_name};
+    let names = [(CTRL, "Ctrl"), (ALT, "Alt"), (SHIFT, tr("Mayús", "Shift")), (WIN, "Win")];
+    let mut parts: Vec<String> = names.iter().filter(|(bit, _)| mods & bit != 0).map(|(_, name)| name.to_string()).collect();
+    parts.push(key_name(key));
+    parts.join(" + ")
+}
+
+/// Lo que puede hacer un atajo de teclado: lo mismo que un botón del ratón y,
+/// además, emitir, grabar y enseñar u ocultar la ventana.
+fn key_actions(scenes: &[(u64, String)]) -> Vec<(String, MouseAction)> {
+    let mut out = mouse_actions(scenes);
+    out.extend([
+        (tr("Iniciar o detener la retransmisión", "Start or stop streaming").to_string(), MouseAction::ToggleStream),
+        (tr("Iniciar o detener la grabación", "Start or stop recording").into(), MouseAction::ToggleRecord),
+        (tr("Mostrar u ocultar KebiLive", "Show or hide KebiLive").into(), MouseAction::ToggleWindow),
+    ]);
+    out
 }
 
 /// Nombre de un botón del ratón por su número (ver `MouseBinding::button`).

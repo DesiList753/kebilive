@@ -1778,6 +1778,9 @@ pub struct Config {
     /// Botones extra del ratón asignados en Ajustes → Ratón. Funcionan aunque
     /// la app esté en segundo plano (con el permiso de Accesibilidad).
     pub mouse_buttons: Vec<MouseBinding>,
+    /// Atajos de teclado asignados en Ajustes → General. Funcionan con otra
+    /// app o un juego delante.
+    pub hotkeys: Vec<KeyBinding>,
     /// Buscar versiones nuevas al abrir la app y cada pocas horas (Ajustes →
     /// General). Activado por defecto; sólo se instalan al pedirlo.
     pub check_updates: bool,
@@ -1801,6 +1804,23 @@ pub struct MouseBinding {
     pub action: MouseAction,
 }
 
+/// Una combinación de teclas y lo que hace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyBinding {
+    /// Modificadores, sumados: 1 Alt, 2 Ctrl, 4 Mayús y 8 Windows.
+    pub mods: u8,
+    /// La tecla, con el código de tecla virtual de Windows.
+    pub key: u32,
+    pub action: MouseAction,
+}
+
+impl KeyBinding {
+    pub fn combo(&self) -> (u8, u32) {
+        (self.mods, self.key)
+    }
+}
+
+/// Lo que hace un botón del ratón o un atajo de teclado.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MouseAction {
@@ -1815,6 +1835,11 @@ pub enum MouseAction {
     /// Inicia o pausa las cuentas atrás de la escena activa.
     ToggleCountdowns,
     ClearChatHighlight,
+    /// Sólo con el teclado: un clic sin querer no debe cortar un directo.
+    ToggleStream,
+    ToggleRecord,
+    /// Enseña la ventana de KebiLive o la oculta (queda el icono junto al reloj).
+    ToggleWindow,
 }
 
 /// Cliente OAuth «App de escritorio» de Google Cloud, pegado en Ajustes → Emisión.
@@ -1906,6 +1931,9 @@ pub struct UiSettings {
     /// siempre. Sin marcar (lo normal), la ventana se oculta y queda el icono
     /// junto al reloj.
     pub close_quits_live: bool,
+    /// No avisar junto al reloj al emitir o grabar con un atajo de teclado sin
+    /// tener KebiLive delante. Sin marcar (lo normal), avisa.
+    pub quiet_hotkeys: bool,
 }
 
 impl Default for Config {
@@ -1932,6 +1960,7 @@ impl Default for Config {
             kick: None,
             kick_client: KickClient::default(),
             mouse_buttons: Vec::new(),
+            hotkeys: Vec::new(),
             check_updates: true,
             // Un perfil nuevo no tiene novedades que contar.
             last_version: env!("CARGO_PKG_VERSION").into(),

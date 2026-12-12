@@ -1,8 +1,10 @@
 //! Deshacer y rehacer, copiar y pegar, y columnas redimensionables del panel inferior.
 
 use super::{frame, open, test_config};
-use crate::config::{MouseAction, MouseBinding, Row, SourceKind};
-use crate::ui::main_view::Shell;
+use crate::config::{Config, KeyBinding, MouseAction, MouseBinding, Row, SourceKind};
+use crate::ui::main_view::{Shell, hotkey_notice};
+use crate::ui::settings;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::{AppContext as _, Bounds, TestAppContext, WindowBounds, WindowOptions, px, size};
 
 #[gpui_kit::test]
@@ -317,4 +319,101 @@ fn sources_are_organised_in_folders(cx: &mut TestAppContext) {
     });
     assert_eq!(list(&mut cx), "Fondo Marco Cámara Juego");
     main.update(&mut cx, |m, _| m.engine.shutdown());
+}
+
+#[gpui_kit::test]
+fn keyboard_shortcuts_are_learned_and_run_their_action(cx: &mut TestAppContext) {
+    const CTRL_F5: (u8, u32) = (2, 0x74);
+    let mut config = test_config();
+    config.output.record_dir = Config::path().parent().unwrap().to_string_lossy().into_owned();
+    let (handle, shell) = super::open_shell(cx, config);
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    main.update(cx, |m, cx| {
+        // Sin esperar una combinación, la que llegue no se asigna.
+        m.key_learned(Some(CTRL_F5), cx);
+        assert!(m.config.hotkeys.is_empty());
+        // Escape deja de esperar sin asignar nada.
+        m.learn_key(true, cx);
+        m.key_learned(None, cx);
+        assert!(!m.key_learning && m.config.hotkeys.is_empty());
+
+        m.learn_key(true, cx);
+        m.key_learned(Some(CTRL_F5), cx);
+        assert!(!m.key_learning);
+        assert_eq!(m.config.hotkeys, vec![KeyBinding { mods: 2, key: 0x74, action: MouseAction::NextScene }]);
+        // La misma combinación no se asigna dos veces.
+        m.learn_key(true, cx);
+        m.key_learned(Some(CTRL_F5), cx);
+        assert_eq!(m.config.hotkeys.len(), 1);
+        assert_eq!(m.key_action(CTRL_F5), Some(MouseAction::NextScene));
+        assert_eq!(m.key_action((0, 0x74)), None);
+
+        m.set_key_action(CTRL_F5, MouseAction::ToggleRecord, cx);
+        assert_eq!(m.key_action(CTRL_F5), Some(MouseAction::ToggleRecord));
+        m.add_scene(cx);
+    });
+    assert_eq!(settings::key_combo_name((2 | 4, 0x74)), "Ctrl + Mayús + F5");
+    assert_eq!(settings::key_combo_name((1 | 8, 0x41)), "Alt + Win + A");
+
+    // Un atajo cambia de escena, como un botón del ratón…
+    let scene = main.read_with(cx, |m, _| m.config.active_scene);
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.run_action(MouseAction::NextScene, window, cx));
+    })
+    .unwrap();
+    assert_ne!(main.read_with(cx, |m, _| m.config.active_scene), scene);
+    // … y además graba y deja de grabar.
+    for recording in [true, false] {
+        cx.update_window(handle, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.run_action(MouseAction::ToggleRecord, window, cx));
+        })
+        .unwrap();
+        assert_eq!(main.read_with(cx, |m, _| m.engine.is_recording()), recording);
+    }
+    // Sin icono junto al reloj la ventana no se oculta: no habría cómo volver.
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.run_action(MouseAction::ToggleWindow, window, cx));
+    })
+    .unwrap();
+
+    // Lo que se avisa junto al reloj.
+    assert_eq!(hotkey_notice(true, false, true, false), "Retransmisión iniciada.");
+    assert_eq!(hotkey_notice(true, true, false, false), "Retransmisión detenida.");
+    assert!(hotkey_notice(true, false, false, true).contains("revisar"));
+    assert!(hotkey_notice(true, false, false, false).contains("No se pudo"));
+    assert_eq!(hotkey_notice(false, false, true, false), "Grabación iniciada.");
+    assert_eq!(hotkey_notice(false, true, false, false), "Grabación guardada.");
+    assert!(hotkey_notice(false, false, false, false).contains("No se pudo"));
+
+    // Ajustes → General los enseña, también el que Windows no dejó registrar.
+    cx.update_window(handle, |_, window, cx| {
+        main.update(cx, |m, cx| {
+            m.set_keys_rejected(vec![CTRL_F5], cx);
+            settings::open_tab(m, 5, window, cx);
+            m.learn_key(true, cx);
+        });
+        frame(window, cx);
+    })
+    .unwrap();
+    // Mientras se espera la combinación, Escape no cierra Ajustes.
+    cx.simulate_keystrokes(handle, "escape");
+    cx.update_window(handle, |_, window, cx| {
+        frame(window, cx);
+        assert!(window.has_active_dialog(cx));
+        main.update(cx, |m, cx| m.learn_key(false, cx));
+        frame(window, cx);
+    })
+    .unwrap();
+    cx.simulate_keystrokes(handle, "escape");
+    cx.update_window(handle, |_, window, cx| {
+        frame(window, cx);
+        assert!(!window.has_active_dialog(cx), "sin esperar nada, Escape cierra Ajustes");
+    })
+    .unwrap();
+
+    main.update(cx, |m, cx| {
+        m.remove_key(CTRL_F5, cx);
+        assert!(m.config.hotkeys.is_empty() && m.keys_rejected.is_empty());
+        m.engine.shutdown();
+    });
 }

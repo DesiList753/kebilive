@@ -20,6 +20,7 @@ pub mod display;
 pub mod frame;
 pub mod fs;
 pub mod gpu;
+pub mod hotkey;
 pub mod input;
 pub mod media;
 pub mod ml;

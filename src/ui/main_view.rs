@@ -22,7 +22,8 @@ use super::{
 };
 use super::{Scene1, Scene2, Scene3, Scene4, Scene5, Scene6, Scene7, Scene8, Scene9};
 use crate::config::{
-    Canvas, Config, Countdown, CountdownState, CountdownStyle, Crop, Destination, MouseAction, MouseBinding, Platform,
+    Canvas, Config, Countdown, CountdownState, CountdownStyle, Crop, Destination, KeyBinding, MouseAction, MouseBinding,
+    Platform,
     Rect, Row, Scene, Source, Spot,
     FRAME_RATES, SourceKind, TRANSITION_DURATIONS, TransitionKind, now_ms,
 };
@@ -207,6 +208,10 @@ pub struct MainView {
     mouse_hook: Option<::platform::input::MouseButtonHook>,
     /// Ajustes → Ratón espera a que se pulse el botón que se va a asignar.
     pub mouse_learning: bool,
+    /// Ajustes → General espera la combinación de teclas que se va a asignar.
+    pub key_learning: bool,
+    /// Atajos que Windows no ha dejado registrar: los tiene otra app.
+    pub keys_rejected: Vec<(u8, u32)>,
     /// Escena en pantalla y la anterior, para «volver a la escena de antes».
     scene_now: u64,
     scene_before: Option<u64>,
@@ -342,6 +347,8 @@ impl MainView {
             running_countdowns: Vec::new(),
             mouse_hook: None,
             mouse_learning: false,
+            key_learning: false,
+            keys_rejected: Vec::new(),
             scene_now: active_scene,
             scene_before: None,
             _subs: subs,
@@ -993,7 +1000,61 @@ impl MainView {
                     self.show_chat_highlight(None, cx);
                 }
             }
+            // Necesitan la ventana: las hace `Shell::run_action`.
+            MouseAction::ToggleStream | MouseAction::ToggleRecord | MouseAction::ToggleWindow => {}
         }
+    }
+
+    /// Ajustes → General: la siguiente combinación de teclas que se pulse se asigna.
+    pub fn learn_key(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.key_learning = on;
+        cx.notify();
+    }
+
+    /// La combinación pulsada mientras se esperaba una; `None`: Escape, no se asigna.
+    pub fn key_learned(&mut self, combo: Option<(u8, u32)>, cx: &mut Context<Self>) {
+        if !self.key_learning {
+            return;
+        }
+        self.key_learning = false;
+        if let Some((mods, key)) = combo
+            && !self.config.hotkeys.iter().any(|b| b.combo() == (mods, key))
+        {
+            self.config.hotkeys.push(KeyBinding { mods, key, action: MouseAction::NextScene });
+        }
+        self.settings_changed(cx);
+    }
+
+    pub fn set_key_action(&mut self, combo: (u8, u32), action: MouseAction, cx: &mut Context<Self>) {
+        if let Some(binding) = self.config.hotkeys.iter_mut().find(|b| b.combo() == combo) {
+            binding.action = action;
+            self.settings_changed(cx);
+        }
+    }
+
+    pub fn remove_key(&mut self, combo: (u8, u32), cx: &mut Context<Self>) {
+        self.config.hotkeys.retain(|b| b.combo() != combo);
+        self.keys_rejected.retain(|c| *c != combo);
+        self.settings_changed(cx);
+    }
+
+    /// Lo que hace la combinación `combo`, si está asignada.
+    pub fn key_action(&self, combo: (u8, u32)) -> Option<MouseAction> {
+        self.config.hotkeys.iter().find(|b| b.combo() == combo).map(|b| b.action)
+    }
+
+    /// Los atajos que Windows no ha dejado registrar (llega de su hilo).
+    pub fn set_keys_rejected(&mut self, rejected: Vec<(u8, u32)>, cx: &mut Context<Self>) {
+        if self.keys_rejected != rejected {
+            self.keys_rejected = rejected;
+            cx.notify();
+        }
+    }
+
+    pub fn set_quiet_hotkeys(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.ui.quiet_hotkeys = on;
+        self.dirty = true;
+        cx.notify();
     }
 
     /// Pulsación de un botón extra del ratón (llega del hilo del event tap).
@@ -1789,6 +1850,30 @@ pub(super) fn tray_state(m: &MainView, hidden: bool) -> ::platform::tray::State 
     ::platform::tray::State { tooltip: tooltip.into(), live: streaming || recording, menu }
 }
 
+/// Lo que se avisa junto al reloj tras emitir o grabar con un atajo: qué se
+/// pidió (`stream` o grabar), si estaba en marcha, si lo está ahora y si
+/// KebiLive preguntó antes de emitir.
+pub(super) fn hotkey_notice(stream: bool, was: bool, now: bool, asks: bool) -> &'static str {
+    match (stream, was, now) {
+        (true, true, _) => tr("Retransmisión detenida.", "Stream stopped."),
+        (true, false, true) => tr("Retransmisión iniciada.", "Stream started."),
+        (true, false, false) if asks => tr(
+            "Hay algo que revisar antes de emitir: responde en la ventana de KebiLive.",
+            "There's something to check before streaming: answer in the KebiLive window.",
+        ),
+        (true, false, false) => tr(
+            "No se pudo iniciar la retransmisión. Abre KebiLive para ver el motivo.",
+            "Couldn't start streaming. Open KebiLive to see why.",
+        ),
+        (false, true, _) => tr("Grabación guardada.", "Recording saved."),
+        (false, false, true) => tr("Grabación iniciada.", "Recording started."),
+        (false, false, false) => tr(
+            "No se pudo iniciar la grabación. Abre KebiLive para ver el motivo.",
+            "Couldn't start recording. Open KebiLive to see why.",
+        ),
+    }
+}
+
 #[derive(PartialEq, Eq)]
 enum CloseState {
     Open,
@@ -1820,6 +1905,10 @@ pub struct Shell {
     told_hidden: bool,
     /// La ventana está oculta: sólo queda el icono junto al reloj.
     hidden: bool,
+    /// Los atajos de teclado globales (en los tests no hay).
+    hotkeys: Option<::platform::hotkey::Hotkeys>,
+    /// Lo último que se les pidió: las combinaciones y si se espera una nueva.
+    hotkeys_asked: Option<(Vec<(u8, u32)>, bool)>,
     _subs: Vec<Subscription>,
 }
 
@@ -1943,6 +2032,7 @@ impl Shell {
         let _subs = vec![
             cx.observe(&main, |this: &mut Self, main, cx| {
                 this.sync_tray(cx);
+                this.sync_hotkeys(cx);
                 let show = chat_panel_visible(&main, cx);
                 if show != this.show_chat {
                     this.show_chat = show;
@@ -1950,6 +2040,16 @@ impl Shell {
                 }
             }),
             cx.observe(&meters, |_, _, cx| cx.notify()),
+            // Mientras Ajustes espera una combinación, las teclas no hacen nada
+            // más en la app: Ctrl+Q no sale y Escape no cierra Ajustes.
+            cx.intercept_keystrokes({
+                let main = main.clone();
+                move |_, _, cx| {
+                    if main.read(cx).key_learning {
+                        cx.stop_propagation();
+                    }
+                }
+            }),
         ];
         // Al cambiar de ventana con Ctrl pulsado no llega la suelta de la tecla.
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
@@ -2024,11 +2124,30 @@ impl Shell {
             .detach();
             Some(tray)
         });
+        // Los atajos de teclado; lo que pasa con ellos llega por un canal. En
+        // los tests no se toca el teclado del sistema.
+        let hotkeys = (!cfg!(test)).then(|| {
+            let (tx, rx) = async_channel::unbounded();
+            let hotkeys = ::platform::hotkey::Hotkeys::start(move |event| {
+                let _ = tx.try_send(event);
+            });
+            cx.spawn_in(window, async move |shell, cx| {
+                while let Ok(event) = rx.recv().await {
+                    if shell.update_in(cx, |shell, window, cx| shell.hotkey_event(event, window, cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            hotkeys
+        });
         let mut shell = Self {
             close_state: CloseState::Open, main, top, preview, dock, status, meters, meter_slots,
-            chat_panel, show_chat, focus, system_window, tray, tray_live: false, told_hidden: false, hidden: false, _subs,
+            chat_panel, show_chat, focus, system_window, tray, tray_live: false, told_hidden: false, hidden: false,
+            hotkeys, hotkeys_asked: None, _subs,
         };
         shell.sync_tray(cx);
+        shell.sync_hotkeys(cx);
         shell
     }
 }
@@ -2073,6 +2192,75 @@ impl Shell {
                 id if id >= TRAY_SCENE => m.select_scene_index((id - TRAY_SCENE) as usize, cx),
                 _ => {}
             }),
+        }
+    }
+
+    /// Pide a Windows los atajos asignados (no hace nada si ya los tiene).
+    fn sync_hotkeys(&mut self, cx: &mut Context<Self>) {
+        let Some(hotkeys) = &self.hotkeys else { return };
+        let m = self.main.read(cx);
+        let asked = (m.config.hotkeys.iter().map(KeyBinding::combo).collect::<Vec<_>>(), m.key_learning);
+        if self.hotkeys_asked.as_ref() != Some(&asked) {
+            hotkeys.set(asked.0.iter().map(|&(mods, key)| ::platform::hotkey::Combo { mods, key }));
+            hotkeys.set_learning(asked.1);
+            self.hotkeys_asked = Some(asked);
+        }
+    }
+
+    /// Lo que llega del hilo de los atajos.
+    fn hotkey_event(&mut self, event: ::platform::hotkey::Event, window: &mut Window, cx: &mut Context<Self>) {
+        use ::platform::hotkey::Event;
+        match event {
+            Event::Pressed(combo) => {
+                if let Some(action) = self.main.read(cx).key_action((combo.mods, combo.key)) {
+                    self.run_action(action, window, cx);
+                }
+            }
+            Event::Learned(combo) => {
+                let learned = (!combo.is_cancel()).then_some((combo.mods, combo.key));
+                self.main.update(cx, |m, cx| m.key_learned(learned, cx));
+            }
+            Event::Applied => {
+                let rejected = ::platform::hotkey::rejected().into_iter().map(|c| (c.mods, c.key)).collect();
+                self.main.update(cx, |m, cx| m.set_keys_rejected(rejected, cx));
+            }
+        }
+    }
+
+    /// Lo que hace un atajo de teclado. Emitir, grabar y la ventana pasan por
+    /// aquí; el resto es lo mismo que con un botón del ratón.
+    pub fn run_action(&mut self, action: MouseAction, window: &mut Window, cx: &mut Context<Self>) {
+        let stream = match action {
+            MouseAction::ToggleWindow => {
+                // Detrás de otra ventana cuenta como oculta: se trae delante.
+                if self.hidden || !window.is_window_active() {
+                    self.show_window(cx);
+                } else {
+                    self.hide_window(cx);
+                }
+                return;
+            }
+            MouseAction::ToggleStream => true,
+            MouseAction::ToggleRecord => false,
+            other => return self.main.update(cx, |m, cx| m.run_mouse_action(other, cx)),
+        };
+        // Con KebiLive delante ya se ve lo que pasa; si no, se avisa junto al reloj.
+        let seen = !self.hidden && window.is_window_active();
+        let running = |m: &MainView| if stream { m.engine.is_streaming() } else { m.engine.is_recording() };
+        let m = self.main.read(cx);
+        let was = running(m);
+        let asks = stream && !was && !m.preflight().is_empty();
+        if asks && self.hidden {
+            // La pregunta de «emitir igualmente» necesita la ventana a la vista.
+            self.show_window(cx);
+        }
+        self.main.update(cx, |m, cx| if stream { m.toggle_stream(window, cx) } else { m.toggle_record(window, cx) });
+        let m = self.main.read(cx);
+        let text = hotkey_notice(stream, was, running(m), asks);
+        // El aviso de «terminó» de `sync_tray` sobraría: ya se dice aquí.
+        self.tray_live = m.engine.is_streaming() || m.engine.is_recording();
+        if !seen && !m.config.ui.quiet_hotkeys && let Some(tray) = &self.tray {
+            tray.notify("KebiLive", text);
         }
     }
 
